@@ -48,9 +48,8 @@ def sections(text):
 def prompt_body(sec):
     """取「提示词」之后第一个 ``` 代码块的内容"""
     i = sec.find("提示词")
-    if i < 0:
-        return ""
-    blk = re.search(r"```[a-zA-Z]*\n(.*?)```", sec[i:], re.S)
+    body = sec[i:] if i >= 0 else sec  # 没写「提示词」标签时退回整节，别把有正文的条目判成空
+    blk = re.search(r"```[a-zA-Z]*\n(.*?)```", body, re.S)
     return blk.group(1).strip() if blk else ""
 
 
@@ -82,7 +81,7 @@ def main():
                     alt_names.add(fn)
 
     secs = sections(text)
-    registered, ids = {}, []
+    registered, ids, unfilled = {}, [], 0
     for sid, title, body in secs:
         ids.append(sid)
         m = re.search(r"落盘文件：?\s*`([^`]+\.(?:png|jpg|jpeg|webp))`", body)
@@ -90,6 +89,9 @@ def main():
             errors.append(f"{sid} 没有写「落盘文件：`xxx.png`」")
             continue
         fn = os.path.basename(m.group(1))
+        if "<" in fn or ">" in fn:  # 脚手架模板未填，不算错
+            unfilled += 1
+            continue
         registered[fn] = sid
         if fn not in on_disk:
             errors.append(f"{sid} 登记的落盘文件不存在：{fn}")
@@ -135,8 +137,11 @@ def main():
     if inv is None:
         warns.append(f"未找到 {INV}，跳过该步对账")
     else:
-        for m in re.finditer(r"[\w\u4e00-\u9fa5\-]+\.png", inv):
+        inv_check = "\n".join(l for l in inv.split("\n") if not ("<" in l and ">" in l))
+        for m in re.finditer(r"[\w\u4e00-\u9fa5\-]+\.png", inv_check):
             fn = m.group(0)
+            if "<" in fn or ">" in fn:
+                continue
             if fn in on_disk:
                 continue
             if fn in alt_names:
@@ -147,8 +152,13 @@ def main():
         print(f"  ERROR {e}")
     for w in warns:
         print(f"  WARN  {w}")
+    if unfilled:
+        print(f"\n        （提示）{unfilled} 条登记的是模板占位文件名（含 <…>），已跳过对账；填好真实文件名后再跑")
     print(f"\n条目 {len(secs)} 条 ｜ 磁盘成品 {len(on_disk)} 张 ｜ 备选 {len(alt_names)} 张 ｜ "
           f"error={len(errors)} warn={len(warns)}")
+    if not on_disk:
+        print("结果: 未对账（assets/ 里 0 张成品图）——先出图，这张对账单才有意义")
+        return 2
     print("结果:", "PASS" if not errors else "FAIL")
     return 0 if not errors else 1
 

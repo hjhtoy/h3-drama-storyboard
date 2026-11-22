@@ -113,7 +113,7 @@
 用脚本执行：
 
 ```bash
-python3 scripts/plan_segments.py beats.tsv --max 25 --rate 4.3   # 竖屏短剧：--max 15
+python3 scripts/plan_segments.py beats.tsv --profile short --rate 4.3   # 短剧默认 15 秒上限；叙事片用 --profile cinematic（25 秒）
 ```
 
 节拍表格式（TSV，三列）：

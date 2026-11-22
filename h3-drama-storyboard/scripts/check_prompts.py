@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""检查 H3 Ref2VA 提示词目录：结构 / 时间轴 / 台词覆盖 / 反配乐 / 忌正对镜头 / 场景段落 / 逐镜取景板 / 时代穿帮（电灯） / 说话人编号 / 单镜台词超长 / 否定式静态 / 保留度标记 / 旁白声线 / 双轨一致性（--pair）。
+"""检查 H3 Ref2VA 提示词目录：结构 / 时间轴 / 台词覆盖（原文或场景稿双基线） / 反配乐 / 忌正对镜头 / 场景段落 / 逐镜取景板 / 时代穿帮（电灯） / 说话人编号 / 单镜台词超长 / 否定式静态 / 保留度标记 / 旁白声线 / 双轨一致性（--pair）。
 
 用法:
-    python3 check_prompts.py <提示词目录> [--source 原文.txt] [--max 25] [--strict]
+    python3 check_prompts.py <提示词目录> [--source 原文.txt | --screenplay 00S_场景稿.md]
+                              [--max 25] [--strict]
 
 可选:
     --source  原文文件，提供后做「台词覆盖率」比对（缺一句即报错）
+    --screenplay  00S_场景稿.md，作为台词基线对账（开关=开时用；〔拆〕与（新增）单独计数）
     --max     单条时长上限，默认 25 秒
     --require-scene  要求每段挂 E 系列场景资产、写「本段环境」，且每一镜都点名本镜取景板并写清画左画右（默认仅告警）
     --profile  cinematic=叙事片（禁怼脸/直视镜头，默认）/ short=竖屏短剧（允许正面近景，只禁看镜头）
@@ -390,10 +392,77 @@ def pair_check(dir_a, dir_b):
     return errs
 
 
+SCENE_STOP_LABELS = {"功能", "冲突", "入场", "出场", "预估", "时长", "说明", "在场", "场头", "状态", "地点"}
+
+
+def parse_screenplay(path):
+    """解析 00S_场景稿.md，返回 (台词单元, 新增条数, 拆句处数, 旁白条数, 疑似动作行)。
+
+    规则：`名字：台词` 是对白；行末 `（新增）` 计入新增、不进覆盖率；
+    行首 `〔拆〕` 计入拆句、但片段仍要求出现在提示词里；`（旁白·N1）正文` 计入旁白。
+    """
+    text = read(path)
+    units, added, splits, narr, suspects = [], 0, 0, 0, []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith(("#", ">", "|")):
+            continue
+        if "<" in line and ">" in line:  # 模板占位行（<人物甲>：<台词>），不算台词
+            continue
+        m = re.match(r"^（(?:旁白|转旁白)[^）]*）(.*)$", line)
+        if m:
+            txt = m.group(1).strip()
+            if txt:
+                narr += 1
+                units.append(txt)
+            continue
+        if line.startswith("（"):
+            continue
+        m = re.match(r"^([^：:<（(\s>]{1,12})\s*(（新增）|\(新增\))?\s*：\s*(.+)$", line)
+        if not m:
+            continue
+        spk, spk_added, txt = m.group(1), m.group(2), m.group(3).strip()
+        if spk in SCENE_STOP_LABELS:
+            continue
+        if len(spk) > 6:  # 名字不会这么长，多半是动作行里带了冒号
+            suspects.append(line[:40])
+            continue
+        is_added = bool(spk_added) or ("（新增）" in txt) or ("(新增)" in txt)
+        txt = txt.replace("（新增）", "").replace("(新增)", "").strip()
+        if "〔拆〕" in txt:
+            splits += 1
+            txt = txt.replace("〔拆〕", "").strip()
+        if is_added:
+            added += 1
+            continue
+        if txt:
+            units.append(txt)
+    return units, added, splits, narr, suspects
+
+
+def _norm(t):
+    return re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", t)
+
+
+def read_switch(project_dir):
+    """从 00_改编蓝图.md 读改编开关，返回 'on' / 'off' / None。"""
+    bp = os.path.join(project_dir, "00_改编蓝图.md")
+    if not os.path.isfile(bp):
+        return None
+    try:
+        text = read(bp)
+    except OSError:
+        return None
+    m = re.search(r"改编开关[：:]\s*(开|关)", text)
+    return {"开": "on", "关": "off"}.get(m.group(1)) if m else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--source", default=None)
+    ap.add_argument("--screenplay", default=None, metavar="FILE",
+                    help="00S_场景稿.md：以场景稿为台词基线对账；〔拆〕片段仍要求出现，（新增）单独计数")
     ap.add_argument("--max", type=float, default=25.0)
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--require-full", action="store_true",
@@ -418,39 +487,117 @@ def main():
     if not files:
         print("未找到提示词文件（文件名需含 S01 这类编号）")
         return 2
+    for flag, path in (("--source", a.source), ("--screenplay", a.screenplay)):
+        if path and not os.path.isfile(path):
+            print("%s 指定的基线不存在：%s（先落盘基线，再跑对账；本次未做台词覆盖检查）" % (flag, path))
+            return 2
 
     all_err = 0
     all_warn = 0
     dialogues = []
     asset_refs = {}
+    recs = []
     for f in files:
         name, errs, warns, sec, pngs = check_file(os.path.join(a.dir, f), a.max, a.require_scene,
                                                   a.rate, a.profile)
-        all_err += len(errs)
-        all_warn += len(warns)
-        status = "PASS" if not errs else "FAIL"
-        print(f"[{status}] {name}  error={len(errs)} warn={len(warns)}")
-        for e in errs:
-            print("        ERROR", e)
-        for w in warns:
-            print("        WARN ", w)
         for p in pngs:
             asset_refs.setdefault(p, []).append(name)
         dialogues.append("".join(re.findall(r"<d>.*?\[[^\]]*\](.*?)</d>", sec.get("detailed_description", ""), re.S)))
+        recs.append(dict(name=name, errs=list(errs), warns=list(warns)))
 
     # 素材存在性对账：提示词引用的 PNG 必须在 assets/ 目录真实落盘
+    # 先对账、再把素材错并进对应文件的 errs，避免出现「[PASS] 之后跟着一条 ERROR」的自相矛盾
     assets_dir = a.assets or os.path.join(os.path.dirname(os.path.abspath(a.dir)), "assets")
+    asset_errs = {}
     if os.path.isdir(assets_dir):
         for p in sorted(asset_refs):
             if not os.path.isfile(os.path.join(assets_dir, p)):
-                all_err += 1
-                print(f"        ERROR 引用素材在 {os.path.basename(assets_dir)}/ 下不存在：{p}"
-                      f"（见于 {asset_refs[p][0]}；文件名须照抄清单落盘名，禁止缩写）")
+                msg = (f"引用素材在 {os.path.basename(assets_dir)}/ 下不存在：{p}"
+                       f"（文件名须照抄清单落盘名，禁止缩写）")
+                asset_errs.setdefault(asset_refs[p][0], []).append(msg)
     else:
         all_warn += 1
         print("        WARN 未找到 assets 目录，跳过素材存在性对账（出图阶段后再跑一次）")
 
-    if a.source:
+    for r in recs:
+        errs = r["errs"] + asset_errs.get(r["name"], [])
+        all_err += len(errs)
+        all_warn += len(r["warns"])
+        status = "PASS" if not errs else "FAIL"
+        print(f"[{status}] {r['name']}  error={len(errs)} warn={len(r['warns'])}")
+        for e in errs:
+            print("        ERROR", e)
+        for w in r["warns"]:
+            print("        WARN ", w)
+
+    joined = _norm("".join(dialogues))
+
+    def report(label, units, extra="", raw=""):
+        """对账一组台词单元，返回未覆盖数与覆盖条数。"""
+        nonlocal all_err, all_warn
+        if not units:
+            print(f"\n台词对账（基线：{label}）：0 条 ｜ 覆盖率 —（基线为空，没法对账）{extra}")
+            if "<" in raw:
+                all_err += 1
+                print("        ERROR 基线还是模板（含 <…> 占位）：先把台词逐字写进基线，再跑这一轮")
+            else:
+                all_warn += 1
+                print("        WARN 基线 0 条：确认它是不是还没写台词（空基线会让覆盖率假绿）")
+            return []
+        miss = [u for u in units if _norm(u) not in joined]
+        cover = 100.0 * (len(units) - len(miss)) / len(units) if units else 100.0
+        print(f"\n台词对账（基线：{label}）：{len(units)} 条 ｜ 已覆盖 {len(units) - len(miss)} 条"
+              f" ｜ 覆盖率 {cover:.1f}%{extra}")
+        for q in miss[:20]:
+            print("        [待补]", q[:60])
+        return miss
+
+    def settle(miss, require_full):
+        nonlocal all_err, all_warn
+        if not miss:
+            return
+        if require_full:
+            all_err += len(miss)
+        else:
+            all_warn += len(miss)
+            print("        （阶段性缺口，未覆盖部分按告警计；加 --require-full 可升级为错误）")
+
+    if not a.screenplay and not a.source:
+        proj = os.path.dirname(os.path.abspath(a.dir))
+        near = os.path.join(proj, "00S_场景稿.md")
+        sw = read_switch(proj)
+        if sw == "on" and os.path.isfile(near):
+            a.screenplay = near
+            print("\n自动台词基线：00_改编蓝图.md 记「改编开关：开」，改用 00S_场景稿.md 对账")
+        elif os.path.isfile(near):
+            print("\n提示：项目里有 00S_场景稿.md（蓝图开关为 %s），如需对场景稿请显式加 --screenplay"
+                  % (sw or "未记录"))
+        bp = os.path.join(proj, "00_改编蓝图.md")
+        if sw == "off":
+            all_warn += 1
+            print("        WARN 改编开关=关，但没给 --source：这一轮只查了结构，台词覆盖率没核")
+        elif sw is None and os.path.isfile(bp):
+            all_warn += 1
+            print("        WARN 改编蓝图没记改编开关（待定），也没给基线：台词覆盖率没核")
+
+    if a.screenplay:
+        if a.source:
+            print("\n同时给了 --source 与 --screenplay，以 --screenplay 为准（开关=开时台词基线是场景稿）")
+        try:
+            units, added, splits, narr, suspects = parse_screenplay(a.screenplay)
+        except OSError as e:
+            print("场景稿读取失败:", e)
+            return 2
+        extra = f" ｜ 拆句 {splits} 处 ｜ 新增 {added} 条（不计入） ｜ 旁白 {narr} 条"
+        raw_scene = read(a.screenplay)
+        if suspects:
+            print("        （提示）%d 行疑似动作行带冒号、未计为台词，例如：%s"
+                  % (len(suspects), suspects[0]))
+        miss = report(os.path.basename(a.screenplay), units, extra, raw=raw_scene)
+        if added:
+            print(f"        （新增对白 {added} 条：交付说明里要报给用户；它们不承载原著没有的事实判断）")
+        settle(miss, a.require_full)
+    elif a.source:
         try:
             src = read(a.source)
         except OSError as e:
@@ -458,20 +605,8 @@ def main():
             return 2
         src = re.sub(r"\(\d+\)", "", src)  # 去掉脚注编号
         quotes = re.findall(r"“([^”]*)”", src) or re.findall(r'"([^"]*)"', src)
-        joined = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", "".join(dialogues))
-        miss = [q for q in quotes
-                if re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", q) not in joined]
-        cover = 100.0 * (len(quotes) - len(miss)) / len(quotes) if quotes else 100.0
-        print(f"\n台词覆盖：原文 {len(quotes)} 条 ｜ 已覆盖 {len(quotes) - len(miss)} 条"
-              f" ｜ 覆盖率 {cover:.1f}%")
-        for q in miss[:20]:
-            print("        [待补]", q[:60])
-        if miss:
-            if a.require_full:
-                all_err += len(miss)
-            else:
-                all_warn += len(miss)
-                print("        （阶段性缺口，未覆盖部分按告警计；加 --require-full 可升级为错误）")
+        miss = report(os.path.basename(a.source), quotes, raw=src)
+        settle(miss, a.require_full)
 
     if a.pair:
         if not os.path.isdir(a.pair):

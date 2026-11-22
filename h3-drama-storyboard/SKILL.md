@@ -1,6 +1,6 @@
 ---
 name: h3-drama-storyboard
-description: "End-to-end pipeline that turns a novel or script into a MiniMax H3 short-drama package: first adapt the source into a screenplay beat blueprint (scene goals, conflict, state changes, narration allocation), then break down characters, scenes and props into A/E/P numbered assets with visual anchors, lock one visual baseline, generate costume portraits, turnaround sheets, scene plates and prop plates, then produce a director treatment that aligns performance and blocking with subtext, choreographs action and camera movement, and locks composition, lighting, color and continuity decisions, before writing Ref2VA storyboard prompts that obey the H3 full-reference spec and validate timeline, dialogue coverage and structure with bundled scripts. Original dialogue stays verbatim; new dialogue and narration may be added where the story or video expression needs it; narration has no fixed percentage cap, and an owned inner monologue matches that character's gender and age in voice. Aspect ratio (16:9 landscape or 9:16 portrait) is chosen by the user before asset production. Use when the user wants H3 short drama, AI drama storyboard, novel-to-video adaptation, character turnarounds, or 'storyboard prompts per the H3 spec'. Triggers: H3, MiniMax, short drama, storyboard, 分镜, 分镜提示词, Ref2VA, 定妆照, 四视图, 小说改编, 剧本改编, 导演工作台本, 场面调度, AI 短剧."
+description: "End-to-end pipeline that turns a novel or script into a MiniMax H3 short-drama package: first adapt the source into a screenplay beat blueprint (scene goals, conflict, state changes, narration allocation), then break down characters, scenes and props into A/E/P numbered assets with visual anchors, lock one visual baseline, generate costume portraits, turnaround sheets, scene plates and prop plates, then produce a director treatment that aligns performance and blocking with subtext, choreographs action and camera movement, and locks composition, lighting, color and continuity decisions, before writing Ref2VA storyboard prompts that obey the H3 full-reference spec and validate timeline, dialogue coverage and structure with bundled scripts. Original dialogue stays verbatim; new dialogue and narration may be added where the story or video expression needs it; narration has no fixed percentage cap, and an owned inner monologue matches that character's gender and age in voice. Aspect ratio (16:9 landscape or 9:16 portrait) is chosen by the user before asset production. A screenplay-adaptation layer is optional and asked at the start: switch it on when the source is prose fiction that needs narration, interiority and description rewritten into playable action and dialogue (the 00S scene script then becomes the single place where dialogue is finalized), and switch it off when the source is already a screenplay or is plot-dense enough to break down directly. Use when the user wants H3 short drama, AI drama storyboard, novel-to-video adaptation, character turnarounds, or 'storyboard prompts per the H3 spec'. Triggers: H3, MiniMax, short drama, storyboard, 分镜, 分镜提示词, Ref2VA, 定妆照, 四视图, 小说改编, 剧本改编, 导演工作台本, 场面调度, AI 短剧."
 agent_created: true
 ---
 # H3 Drama Storyboard Pipeline
@@ -15,12 +15,12 @@ Turn a written work into **production-ready visual assets plus per-clip prompts 
 
 ## Hard constraints (audit checklist)
 
-这二十九条是交付前的硬门槛，每条都能在文件里找到落实位置（编号连续，供 references 与脚本回指）：
+这三十条是交付前的硬门槛，每条都能在文件里找到落实位置（编号连续，供 references 与脚本回指）：
 
 
 | #  | 要求                                                                                                                                                                                                                       | 落在哪                                                  | 机器可查                                                      |
 | -- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------- |
-| 1  | 保持原有剧情与对白；画幅由用户选定（16:9 横屏 / 9:16 竖屏）并写入视觉基准；每镜列齐八项                                                                                                                                     | Phase 2 画幅拍板；Phase 3 列头；Phase 4 台词逐字；`02_视觉基准.md` 画幅栏 | 台词覆盖率由 `check_prompts.py --source` 强制；画幅人工核对基准栏 |
+| 1  | 保持原有剧情与对白；画幅由用户选定（16:9 横屏 / 9:16 竖屏）并写入视觉基准；每镜列齐十二项                                                                                                                                     | Phase 2 画幅拍板；Phase 3 列头；Phase 4 台词逐字；`02_视觉基准.md` 画幅栏 | 台词覆盖率由 `check_prompts.py --source` 强制；画幅人工核对基准栏 |
 | 2  | 专业拆镜与调度；**叙事片**禁怼脸说话、禁直视镜头特写；**竖屏短剧**允许正面近景与特写，但视线必须偏离镜头 ≥10°、禁看镜头 | Phase 3 硬规则 1 + 拆镜语法（按片型）；`references/07` 第 4 节、4.8 节 | `check_prompts.py --profile short` 只扫「看镜头」措辞；`check_lens.py --profile` 核近景配额 |
 | 3  | 按场景图走位，不新增不移动固定物                                                                                                                                                                                           | Phase 1 场景条目"不可移动"；Phase 3 硬规则 2            | 人工比对 E 系列图与走位表                                     |
 | 4  | 镜头数量与时长按叙事需要，给足动作/对白/反应时间                                                                                                                                                                           | Phase 3 计时公式；`references/04` 反应镜表              | `plan_segments.py` 输出时间轴                                 |
@@ -30,29 +30,39 @@ Turn a written work into **production-ready visual assets plus per-clip prompts 
 | 8  | **每段提示词都必须挂场景资产并写场景段落**：`subject_definitions` 里至少一条 E 系列场景 Subject，`detailed_description` 里必有「本段环境」段，且每一镜都有背景/地面交代                                                    | Phase 2 场景板；Phase 4 场景规则                        | `check_prompts.py --require-scene` 强制                       |
 | 9  | **机位写到哪里，场景板就要出到哪里，而且每一镜都要点名自己那块板**：分镜里出现"机位在门西侧""机位在人圈东北"这类绝对方位，就必须有一张同方位的取景板；每镜场景句写清机位方位、画左画右、脚下材质与光位，并点明所取板文件名。**机位还要收口**：成稿里每镜机位一律写成「机位同 Exx 板（该板朝向）＋取景关系（过谁的肩、取谁）」，同族内只许改高度、景别、越肩遮挡与焦段，**不改朝向**；要加反打或新朝向，先补板、再改分镜，禁止在分镜里写没有板支撑的绝对方位（否则文字的画左画右与参考图的画左画右互相打架） | Phase 2 的 2B；Phase 4 场景规则                         | `check_prompts.py --require-scene` 检查每镜是否点名本镜场景板 |
 | 10 | **提示词文件名必须带本段视频时长（整数秒）**：`Sxx_标题_NNs.txt`，NN 与末镜收束句“镜头保持到本片 X.XX 秒处结束”一致                                                                                                      | Phase 4 命名规则；`references/01` 第 5 节               | `check_prompts.py` 比对文件名秒数与收束句时间码               |
-| 11 | **剧本先行**：先出改编蓝图（每场人物目标、冲突点、入场→出场状态变化），再拆资产与分镜；**原著对白逐字不改不删**；可按剧情需要与视频表达新增对白、旁白，但不得违背人物性格、时代阶层与原著立场                                              | Phase 0；`references/06` 第 1、6、7 节                  | 人工核对 `00_改编蓝图.md` 场次表；新增内容逐条对照原著立场     |
+| 11 | **剧本先行**：先出改编蓝图（每场人物目标、冲突点、入场→出场状态变化），**开关=开时先落 `00S_场景稿.md`（台词定稿地）再拆资产与分镜；开关=关时蓝图直接喂 03**；**原著对白逐字不改不删**；可按剧情需要与视频表达新增对白、旁白，但不得违背人物性格、时代阶层与原著立场                                              | Phase 0／0.5；`references/06` 第 1、6、7 节、`references/08`                  | 人工核对 `00_改编蓝图.md` 场次表；新增内容逐条对照原著立场     |
 | 12 | **旁白与声线**：背景优先演出；旁白为故事完整性服务，**不设硬性字数占比上限**，每条必须配可见动作；归属某角色的内心独白/回忆旁白，声线必须与该角色性别、年龄一致；全知旁白性别不限，但须在蓝图写明归属与声线                                              | Phase 0；`references/06` 第 3 节                        | 人工核对旁白表归属/声线列；`plan_segments.py` 仅统计占比作参考 |
 | 13 | **表演与调度对齐**：每条关键台词有潜台词—眼神—微表情—身体动作—情绪转折对齐；站位说出人物关系与权力，不并排站桩                                                                                                         | Phase 2C；`references/07` 第 2 节                       | 人工核对台词-表演对齐表                                       |
 | 14 | **动作编排与视觉决策**：动作场有地理图与蓄力—命中—恢复节奏；构图/光线/色彩/焦距落到具体画面；连续性（轴线、动作/视线匹配、状态交接、跨段一致）过清单                                                                     | Phase 2C；`references/07` 第 3、4、5 节                 | 人工核对连续性清单                                            |
 | 15 | **素材文件名对账**：清单每条 A/E/P 登记落盘精确文件名；提示词在 `subject_definitions` 里照抄完整文件名（每张图一次，与 `<Picture N>` 同处），正文只用 `<Subject N>`，禁止按中文短名缩写重建；引用的 PNG 必须在 `assets/` 目录真实存在                                                                          | Phase 1 清单；Phase 4 引用规则；`references/01` 第 5 节 | `check_prompts.py` 对账 assets/ 目录，缺文件即报错            |
-| 16 | **分场剧本必须落盘**：交付 `04_分场剧本.md`——全片连续剧本，每场写场头（时空 / 在场 / 目标—冲突—状态变化）＋动作行＋逐字对白＋`〔Sxx〕` 段标；对白与提示词同源，不另写一份 | Phase 3；`04_分场剧本.md` | 与 `check_prompts.py --source` 的覆盖率互为校验；台词条数须与原文引号数对得上 |
-| 17 | **时间轴骨架必须落盘**：交付 `05_时间轴骨架.md`——段级与镜级两套表（集 / 起止时间码 / 时长 / 台词字数与留白 / 25 秒上限余量 / 段间交接）＋分集合计（每集时长、集尾时间码）；数值与提示词 `At MM:SS.mmm`、文件名秒数同源 | Phase 3–4；`05_时间轴骨架.md` | 与 `prompts/Sxx_…_NNs.txt` 收束句逐段比对；全片总时长＝各段之和＝各集之和 |
+| 16 | **镜头稿必须落盘**：交付 `04_分场剧本.md`（场头时空/在场/功能 + 动作行 + 逐字对白 + `〔Sxx〕` 段标）——它是 03 的镜头化渲染，供对词/配音/剪辑，**不是创作稿**；开关=开时创作稿是 `00S_场景稿.md`，台词以它为准。**说话人随台词一起下传**（03 的「说话人」列 → 04 的「名字：台词」与粗剪字幕的声源） | Phase 3；`04_分场剧本.md`（开关=开另有 00S） | 开关=开用 `check_prompts.py --screenplay 00S_场景稿.md`，关用 `--source` 对原文；`render_from_board.py` 渲染、`check_cross.py` 核台词与说话人下传 |
+| 17 | **时间轴骨架必须落盘**：交付 `05_时间轴骨架.md`——段级与镜级两套表（集 / 起止时间码 / 时长 / 台词字数与留白 / 25 秒上限余量 / 段间交接）＋分集合计（每集时长、集尾时间码）；数值与提示词 `At MM:SS.mmm`、文件名秒数同源 | Phase 3–4；`05_时间轴骨架.md` | `render_from_board.py` 出表；`check_cross.py` 核总长/集归属/prompts 秒数 |
 | 18 | **生图提示词必须落盘**：每张 A/E/P 出图时把**发给模型的原文**逐字写入 `01C_资产生图提示词.md`（编号／落盘文件名／尺寸／参考图与 input_fidelity／完整提示词／废弃重出原因），与 `assets/` 一一对应；换版不覆盖旧提示词，成品图移入 `_备选/`。**用了参考图的条目另写三段**：参考图落盘文件＋`input_fidelity`、**参考图作用**（锁死哪些固定物/形制）、**本条只改**（机位搬到哪、朝哪看）、**本条不采信参考图**（哪些元素不许照搬进来——反打/贴墙机位必写，否则模型会把该留在摄影机背后的东西画进画面） | Phase 2 出图；`references/02` 第 5.5 节 | `check_assets.py` 对账 01C 与 assets/，并检查参考图三段说明 |
 | 19 | **正文写英文、另存中文对照**：`prompts/` 放英文正文（官方 `ref-en.txt` 明写 body in English），`prompts_cn/` 放同名同序的中文译文；两轨由同一份数据渲染，**台词在两轨都保持原文语言**，叙述部分一一对应；禁止只改一侧，禁止把中文轨写成信息量更少的简化版；**旁白/内心独白的声线属性（性别＋年龄＋音色＋语速）两轨都要写全**，英文禁止出现裸的 `the voiceover`（必须写成 `the boy narrator's voiceover` 或 `in a boy's voice, clear and light`） | Phase 4；`references/03` 第 0.0 节第 5 条、第 1.5 节 ④ | 两轨分别跑 `check_prompts.py`，必须同时通过；校验器查「有声源词却无声线属性」（ERROR）与「声源词不带身份」（WARN）；`--pair` 逐文件比对两轨（镜数/编号/台词正文/声线），差异即 ERROR |
 | 20 | **三处措辞禁令**：① 不写否定式静态（"什么都不动"会外溢到整镜，改写成正面状态或人物的小动作）；② 同一句台词跨剪点用 `<scenetrans>` 并在两段连接处说明声音连续，片尾截断用 `<cutoff>`；③ 听不清的音节写 `[unclear]` 不猜写 | Phase 4；`references/03` 第 1.5 节 | `check_prompts.py` 扫否定式静态措辞 |
 | 21 | **考据必须分级**：`01B_考据笔记.md` 每条设定标 `[史料]`（有出处）/`[推断]`（推导）/`[用户定]`（为可执行而拍板），并单列**缺口表**（必须定但查不到的项目＋我们的选择＋影响面）。动 `[用户定]` 只重出对应人物板；动 `[推断]` 要连带改基准、对应板与所有引用该板的提示词；`[史料]` 不动 | Phase 1B；`references/01` 第 4.6 节 | 人工核对；缺口表缺项即视为未做完 |
 | 22 | **保留度必须分级**：`retention_analysis` 按实际需求选 `fully_preserved` / `partially_preserved` / `attribute_transfer` / `weak_reference`（音频另用 `fully_copy` / `partially_copy` / `reference` / `weak_reference`），**不得全片一律 fully_preserved**；判定口径：这一镜只画出该资产的局部，是否仍算交付合格——算则用 `partially_preserved` | Phase 4；`references/03` 第 0.5 节 | 人工核对；全片单一档位视为未分辨 |
 | 23 | **表演服从景别**：有指定表情节拍的镜头，脸至少占画面高 1/3（近景/中近景）；要守住体格与外型特征，该部位要够大；**远景/全景的群戏不写表情**，改写大肢体与站位；一镜表情节拍不超过 2–3 个，超出则拆成 2–3 秒短镜；大肢体动作可密（一镜 3 秒 8–9 拍可行），拆镜理由改成换角度 | Phase 2C/3；`references/07` 第 4.5 节 | `check_prompts.py` 检远景/全景里的眼部与眉口细节 |
-| 24 | **全片节奏曲线必须落盘**：每段标「张力 1–10（情节张力）／情节轨紧松／情感轨轻重／功能」，**双轨分开算**（否则「表面松、底下紧」的段落会被误判）；三项自检必须跑：峰值落在 55%–92%、同张力连续 ≥4 段且极差 ≤1 视为平且长、相邻段差 ≥4 视为硬拽；收尾张力须低于开场 | Phase 3/2C②；`references/07` 第 6.4 节 | 可脚本化（项目若有单源渲染器，由 `05` 第五节自动出表并自检） |
+| 24 | **全片节奏曲线必须落盘**：每段标「张力 1–10（情节张力）／情节轨紧松／情感轨轻重／功能」，**双轨分开算**（否则「表面松、底下紧」的段落会被误判）；三项自检必须跑：峰值落在 55%–92%、同张力连续 ≥4 段且极差 ≤1 视为平且长、相邻段差 ≥4 视为硬拽；收尾张力须低于开场 | Phase 3/2C②；`references/07` 第 6.4 节 | 人工核对：张力标在 `03` 段标题下；`05` 只出时间轴（一至四节）与分集合计（第五节），**不出张力表** |
+
 | 25 | **每个角色一个视觉签名**：一「轮廓」（剪影级差异，全景/远景/背影用）＋一「动作」（可复用的固定小动作，近景用）；每镜至少给一个、只给一个；**固定措辞全片不改字**；签名不顶替表演 | Phase 2C/3；`references/07` 第 4.6 节、`references/01` 第 2 节 | 人工逐段核「只看轮廓认不认得出」 |
 | 26 | **镜头语言配额**：运动镜头 ≥8%、大景别（全景＋远景）≥12%、**每场至少一个 ≤2.0 秒短切**；配额在写分镜时规划、成片统计核对，**不达标改分镜不改阈值**；对白饱和段可豁免但须登记理由 | Phase 3；`references/07` 第 6.5 节 | `check_lens.py` 读分镜表核配额；有单源渲染器的项目再由 `build.py` 出表 |
 | 27 | **转场与母题必须编排**：转场只在**出画那一镜**标注手法（动作接／声音先入／同位置切／收黑），写不出接点的走硬切；视觉母题全片 **5–7 次**且凑齐首现/复现/变奏/转折/落点/回收，**表外镜头不刻意拍它** | Phase 2C/3；`references/07` 第 4.7、6.6 节 | 母题出现表 + 转场列（分镜表自带） |
 | 28 | **声音三层 + 静场点**：`soundscape` 至少写底噪／前景／事件三层；每段想一次能否压声音，全片 3–5 个静场点，末尾以 `Silence: …`（中文轨「静场：…」）写明哪一刻、剩什么声、多久 | Phase 4；`references/07` 第 6.7 节 | 抽查 `overall_soundscape` 末句 |
-| 29 | **粗剪（animatic）必须先做**：生成视频前产出 `06_animatic.md`（镜级：用哪张图/停多久/谁说/声音/转出）与 `animatic.srt`（精确到毫秒的字幕轨），按它把全片「看」一遍再动生成；**节奏问题在这一步改，成本几乎为零** | Phase 3.5；`references/07` 第 6.3 节 | 两份文件存在且镜数与 `03` 一致 |
+| 29 | **粗剪（animatic）必须先做**：生成视频前产出 `06_animatic.md`（镜级：用哪张图/停多久/谁说/声音/转出）与 `animatic.srt`（精确到毫秒的字幕轨），按它把全片「看」一遍再动生成；**节奏问题在这一步改，成本几乎为零** | Phase 3.5；`references/07` 第 6.3 节 | `check_cross.py`：06 存在时核镜数与总长是否等于 `03`，不存在时 WARN「还没做粗剪」 |
+| 30 | **改编开关先问、场景稿是台词唯一定稿地（开关=开时）**：Phase 0 开工前必须问用户走不走剧本改编层，答案写进 `00_改编蓝图.md` 头部；开启后 `00S_场景稿.md` 是台词、动作行、business 的唯一文字归属，03 只切镜不写台词，04 只是 03 的渲染 | Phase 0／0.5；`references/08` | `check_prompts.py --screenplay` 以 00S 为基线对账，`〔拆〕`/`（新增）` 单独计数；关掉时基线回落到 `--source` 原文 |
 
-## Phases (do not skip or reorder)
+## Phases (do not skip or reorder；唯一例外是 Phase 0.5，它由改编开关决定走不走)
 
 ### Phase 0 · 剧本改编蓝图（小说 → 场次）
+
+**第一件事：问改编开关（不要跳过，也不要替用户拍板）。** 交付形态不同，走的路不同：
+
+> 这份原文要不要先进"剧本改编层"（`00S_场景稿.md`）？
+> **A. 启用**——小说/叙述体，需要把叙述、心理、描写改写成可拍的动作行与对白，台词在剧本里定稿；
+> **B. 不启用**——原文本身是剧本，或剧情密度已够直接拆资产与分镜，跳过场景稿，台词基线仍是原文。
+
+答案写进 `00_改编蓝图.md` 头部（`改编开关：开｜理由` / `改编开关：关｜理由`）。脚手架默认写的是「待定」——**没问出来之前不要建 00S，也不要按默认值开工**；`check_cross.py` 见到「待定」会 WARN。**关掉只是跳过 00S，台词照样逐字**；开启时台词基线改为 00S（`check_prompts.py --screenplay`）。补开只允许在 03 定稿之前。输入本身是剧本时选 B，另做一道"剧本对齐"（只核场次/在场人物/台词条数，不改写）。详见 `references/08-screenplay.md` 第 0 节。
 
 拆资产之前先把戏立住：通读原文，产出 `00_改编蓝图.md`——核心设定（一句话故事、主题、叙述视角、人物弧光、片型与画幅初判）、人物小传与关系网、场次序列表（戏剧功能 / 地点 / 在场人物 / 人物目标 / 冲突点 / 入场→出场状态 / 信息交代方式）、**分集与钩子表**（集数 / 单集时长 / 包含场次 / 开场 3 秒钩子 / 集尾悬念）、旁白分配表。
 
@@ -71,6 +81,14 @@ Turn a written work into **production-ready visual assets plus per-clip prompts 
 - 蓝图经用户确认场次与人物关系后，再进 Phase 1；分镜阶段不临时加戏。
 
 Method: `references/06-screenplay-adaptation.md`.
+
+### Phase 0.5 · 场景稿（剧本改编层，开关=开才走）
+
+把蓝图的场次写成**可读、可交付、可在文字上迭代**的剧本：`00S_场景稿.md`。场头（`## 场 N｜地点｜内/外景·时间｜在场人物`）＋功能行（功能｜冲突｜入场→出场，从蓝图搬）＋预估时长＋动作行＋逐字对白＋旁白（`（旁白·N1）` 只回指蓝图编号，不重写声线）。
+
+这一层是**台词唯一文字定稿地**：从这里开始，03 只切镜、不写台词；04 是 03 的镜头化渲染，不承载创作。三条合法动作：**拆句**（句读处拆到两处、字面不动、第二行标 `〔拆〕`）、**新增**（行末标 `（新增）`，只写连接/反应，不承载原著没有的事实判断）、**转旁白**（须已在蓝图 §1.5 登记，标 `（转旁白·N2）`）。其余删字、润色、合并、换语序一律算违约。
+
+用户只要剧本时，跑到这里就停：交付 00S + 台词对账 + 时长估算，不建 `assets/`、不写 `03`。详见 `references/08-screenplay.md`。
 
 ### Phase 1 · 结构与考据（1A → 1B → 1C，顺序不可换）
 
@@ -140,6 +158,8 @@ Method: `references/06-screenplay-adaptation.md`.
 
 **画幅与片型先拍板（进 Phase 2 的前置决定）**：由用户在 **16:9 横屏（叙事片 cinematic）** 与 **9:16 竖屏（竖屏短剧 short）** 之间选定，写入 `02_视觉基准.md`；画幅/片型未定，不开始出图。它决定构图取向、机位口径、镜头配额、人物板与场景板尺寸，以及单段时长上限（叙事片 ≤25 秒 / 短剧 8–15 秒），全片锁定，不在中途改。横屏按 1536×1024 类横向构图，竖屏按 1024×1536 类纵向构图；道具板仍为竖幅抠图用。
 
+**这一项不许猜。** `02_视觉基准.md` 的「画幅」栏必须只留一个片型：只写 `16:9 横屏（叙事片 cinematic）` 或只写 `9:16 竖屏（短剧 short）`。同时出现两者（多半是模板没改）或一个都没写时，`render_from_board.py` 与 `check_lens.py` 会**拒绝按默认值继续**：前者直接退出并打印二选一的问题原文，后者退回叙事片口径并明说"片型未确认"。要临时指定就传 `--profile`，那等同于宣称已拍板。
+
 
 | 基准项       | 依据来源                                               |
 | ------------ | ------------------------------------------------------ |
@@ -177,7 +197,7 @@ Generation order: **produce one lead-character sheet → get user sign-off → t
 
 **顺序理由**：场景板的光位、影长、天空占比、机位取景，全部由本层决定。先出板再定调，板的光位就是碰出来的，工作台本只能迁就它——后面所有提示词都跟着错。
 
-出场景板之前，先把 `02C_导演工作台本.md` 的第一至五节写到定稿：
+出场景板之前，先把 `02C_导演工作台本.md` 的**第一、二节**写到定稿（三至七节留给出板后的 2C②——表演与调度离不开板上真实的空间）：
 
 - **六维定调 + 五锚点**（主情绪 / 视觉母题 / 锚点道具 / 转折 / 收尾画面）+ **运镜方言**：全片只定一套，场次不偏离（`references/07` 第 1 节）。
 - **视觉决策落到参数**：构图方式与视线落点、光质与动机光源及其方位、三锚色、焦距与视点、每场一个环境压力承载物（`references/07` 第 4 节）。这些数值直接写进场景板的出图提示词（光位、影长、天空占比），不许板出完再改口。
@@ -189,7 +209,7 @@ Generation order: **produce one lead-character sheet → get user sign-off → t
 
 成片出现"一圈人站在纯色底前"这类事故，根因几乎永远是**场景板没出齐、或出了却没挂进提示词**。因为人物设定板、道具板全是灰白无缝影棚底，模型看不到实景时会拿那块底当背景；而 H3 每段独立生成、不带上下文，上一段的环境信息一点也带不过来。
 
-所以顺序是死的：**先把每段的演出场地都出好场景板 → 再写提示词 → 每段都把场景板挂上**。五条落地要求：
+所以顺序是死的：**先把每段的演出场地都出好场景板 → 再写提示词 → 每段都把场景板挂上**。七条落地要求：
 
 1. 场景板按"实际演出场地"切，不按地点名切。一个广场可以拆成：空场全景、门外人圈近景、门口本体、院内柴垛、风起时的空场——地面和光位不同就得分开出。
 2. 场景板的信息量要够撑住背景：地面材质与纹理、背景固定物及其方位、纵深层次、天空占比、光位与影长，五样齐全，缺一样渲染出来就是一块壁纸。
@@ -197,9 +217,9 @@ Generation order: **produce one lead-character sheet → get user sign-off → t
 4. **机位族也要各出一张取景板。** 定场板只交代"这地方长什么样"，不交代"这一镜画左画右是什么"；分镜里一旦写了绝对方位（"机位在木柴场门西侧""机位在人圈东北"），就说明这一镜的视线方向与定场板不同，必须有一张同方位的板。做法：把全片镜头的机位逐条抽出来，按方位聚族（例：门口东侧朝西 / 门口西侧朝东 / 人圈南缘朝北 / 人圈东缘朝西 / 人圈西南朝东北 / 人圈北缘朝南 / 人圈东北朝西南 / 广场西南角沿主轴 / 广场东侧高位俯拍），一族一张，编号接在定场板之后（E06、E07…）。
 5. 取景板的生成提示词固定五段式，一张只搬机位、不动固定物：**同一处实景 + 只把机位搬到 X、镜头朝 Y 看 + 逐项列举必须保持的固定物 + 新视角应有的内容（画左是什么、画右是什么、纵深几层、光位与影长朝哪压）+ 画幅禁忌（横幅、无人物、无动物、无现代物件、无文字、无水印）**。以定场板为参考图（走支持参考图入参的图生图/参考生成通道；纯文生图不带参考图，不能用于母板派生），同批生成后逐张比对：栅栏条径、门扇外撇角度、门柱柱头凿痕、地面车辙位置必须一致，不一致就重出那一张，不要凑合。
 
-7. **边出边记提示词。** 每出一张，就把发给模型的原文抄进 `01C_资产生图提示词.md` 对应条目——包括负面清单、尺寸、参考图与 fidelity。**不要等图全出完再凭记忆补**：禁忌句和光位句最容易漏，而恰恰是它们决定了下一版会不会重犯。重出时旧条款原样留着、只加"废弃原因"，成品移入 `_备选/`。
-
 6. **机位写"族内偏移"，不写新方位。** 定场板与取景板出齐之后，分镜里的机位一律写成「机位同 Exx 板（朝向与画左画右照该板）＋本镜只改高度/景别/越肩」。实测教训：一旦某镜写了与板不同的朝向（例：板是"摊子西侧朝东"，镜头写"在他右后方朝西北"），提示词的画左画右就和参考图相反，模型只能二选一，背景必然漂。确实需要反打，就回上一步补一张同方位板。落地做法：写分镜时给每镜只留三个自由度——高度、景别、谁挡前景；朝向由板决定。
+
+7. **边出边记提示词。** 每出一张，就把发给模型的原文抄进 `01C_资产生图提示词.md` 对应条目——包括负面清单、尺寸、参考图与 fidelity。**不要等图全出完再凭记忆补**：禁忌句和光位句最容易漏，而恰恰是它们决定了下一版会不会重犯。重出时旧条款原样留着、只加"废弃原因"，成品移入 `_备选/`。
 
 More: `references/02-image-pipeline.md` 第 4 节反例表。
 
@@ -207,7 +227,7 @@ Prompt skeletons, derivation cases for different eras/regions, a counter-example
 
 ### 2C② · 表演、调度与连续性（场景板之后）
 
-场景板齐备后，把 `02C_导演工作台本.md` 补完：本层只管"这些人在这块板上怎么演、怎么走、怎么接"，**不改 2C① 已定稿的基调、光位、色与画幅**。要改就先回 2C① 改决策，再重出受影响的场景板，然后才改分镜——不允许分镜与板各说一套。
+场景板齐备后，把 `02C_导演工作台本.md` 的第三至七节补完：本层只管"这些人在这块板上怎么演、怎么走、怎么接"，**不改 2C① 已定稿的基调、光位、色与画幅**。要改就先回 2C① 改决策，再重出受影响的场景板，然后才改分镜——不允许分镜与板各说一套。
 
 规则要点：
 
@@ -228,26 +248,27 @@ Method: `references/07-directing.md`.
 
 - 表头先放**分集表**（集 / 目标时长 / 包含段 / 开场钩子 / 集尾悬念）与**段汇总表**（段号 / 集 / 时长 / 边界逻辑）；
 - 场标题：`## 场 1｜地点｜内/外景·时间`，下面写本场功能/冲突/状态变化；
-- 段标题：`### S01 · 一句话概括（NN 秒）`，插入段用 `### S04b · …`；
-- 镜头表**十一列**，表头必须含「景别」与「时长」两字（脚本按表头名取列，加列不会读错，但这两个列名不能改）。
+- 段标题：`### S01 · 一句话概括（NN 秒）`，插入段用 `### S04b · …`；段号全局统一为**两位补零、后缀小写**（`S1`→`S01`、`S04B`→`S04b`，渲染器会自动规范化，但表里最好一次写对）；标题括号里的时长必须等于该段镜子时长之和，`check_cross.py` 会逐个对；
+- 镜头表**十二列**，表头必须含「景别」与「时长」两字（脚本按表头名取列，加列不会读错，但这两个列名不能改）。
 
 每场先按 Phase 0 蓝图填戏剧功能与人物目标，再拆镜头；动作列只写蓝图里已有的 business，不在分镜阶段临时加戏。
 
-逐镜列**十一项**，顺序与名称固定，不得增删改名：
+逐镜列**十二项**，顺序与名称固定，不得增删改名：
 
-`# / 景别 / 机位 / 角色与场景资产编号 / 起始位置 / 动作 / 对白 / 预计时长 / 结束状态 / 相对前镜新增 / 转出`
+`# / 景别 / 机位 / 角色与场景资产编号 / 起始位置 / 动作 / 说话人 / 对白 / 预计时长 / 结束状态 / 相对前镜新增 / 转出`
 
 后两项是 2026-11 新增，用来堵两个反复出现的问题：**空刀**（切了但什么都没变）与**全片硬切**。
 
 
 | 列                 | 写法要求                                                                                                                                                                                                           |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 景别               | 远景 / 全景 / 中全景 / 中景 / 中近景 / 近景 / 特写（特写仅限道具与手部，不给人脸）                                                                                                                                 |
+| 景别               | 远景 / 全景 / 中全景 / 中景 / 中近景 / 近景 / 特写（叙事片：特写只给道具与手部，不给人脸；竖屏短剧：可用正面特写）                                                                                                                                 |
 | 机位               | 越肩 / 侧 90° / 侧 45° / 侧背 / 俯拍 / ‌推/拉镜头‌/摇镜头‌/移镜/跟镜头‌/升降/悬空镜头‌/仰拍 + 高度 + **绝对方位与朝向**（"机位在门口东侧、与门柱齐平，朝西偏北"）＋视线与光轴夹角；末尾标出本镜取哪块机位板 |
 | 角色与场景资产编号 | `A01 · A03 · E02` 这样引用，只用清单里已定义的编号                                                                                                                                                               |
 | 起始位置           | 必须落在走位坐标表上（哪个方位、离谁几步、面朝哪）                                                                                                                                                                 |
 | 动作               | 可拍的具体行为，不写心理活动                                                                                                                                                                                       |
-| 对白               | 原文一字不改；无台词写 `—`                                                                                                                                                                                        |
+| 说话人             | 谁说的：人物名（与 00S／人物小传同名），或 **旁白写 `旁白·N1`**（回指蓝图 §1.5 旁白表）；无台词写 `—`。**说话人只写在这一列**，写进对白列会被 `<d>` 念出来 |
+| 对白               | 只有被说出的字：原文逐字，旁白正文照 00S；**不含「名字：」前缀**；无台词写 `—`。渲染器据此逐字生成 `<d>[Chinese] …</d>`（对白与旁白同一通道） |
 | 预计时长           | 按下方公式算出的秒数                                                                                                                                                                                               |
 | 结束状态           | 本镜收在一个可见的完成状态上（手已放下、门已关、人已转身）                                                                                                                                                         |
 | 相对前镜新增       | 相对上一镜新增了什么可见信息：景别变化 / 入画出画 / 站位变化 / 动作推进，四项至少占一项；四项全同就是**空刀**，要么改成运镜，要么删掉这一刀 |
@@ -255,7 +276,7 @@ Method: `references/07-directing.md`.
 
 **三条硬规则**：
 
-1. **禁怼脸、禁正对镜头说话、禁直视镜头的面部特写。** 机位只用越肩、侧 90°、侧 45°、侧背，并标注视线与光轴夹角 ≥20°。需要正面信息时改拍手部、道具、脚下、背影。（此禁令只管**视频分镜机位**；人物设定板是静止资产，其左格面部特写必须是正视图，两者不冲突。）
+1. **机位口径按 02 拍板的片型走，不混用。** **叙事片**：禁怼脸、禁正对镜头说话、禁直视镜头的面部特写，机位只用越肩、侧 90°、侧 45°、侧背，视线与光轴夹角 ≥20°。**竖屏短剧**：允许正面近景与特写（近景组 ≥40%），但视线必须偏离镜头 ≥10°、绝不看镜头。片型不允许正面而你又需要正面信息时，改拍手部、道具、脚下、背影。（此禁令只管**视频分镜机位**；人物设定板是静止资产，其左格面部特写必须是正视图，两者不冲突。）
 2. **按场景图走位。** 走位坐标表必须从 E 系列的实景图推导（谁在东、门朝哪开、几步能走到），不得新增或移动固定物；每个镜头的"起始位置"都要能在这张坐标表上指出落点。
 3. **动作不得跨段。** 每段收在一个已完成的动作上，下一段从同一站位切镜；禁止"前半段扑过去、后半段手已在狗腿上"这种切法。
 
@@ -276,16 +297,18 @@ Method: `references/07-directing.md`.
 
 Details: `references/04-duration-planning.md`.
 
-### 3.4 · 分场剧本与时间轴骨架（与分镜表同一数据源）
+### 3.4 · 镜头稿（04）与时间轴骨架（与分镜表同一数据源）
 
-分镜表定稿后，从**同一份镜头数据**再渲染两份可执行文档，不另写第二份真相：
+分镜表定稿后，从**同一份镜头数据**再渲染两份可执行文档，不另写第二份真相。注意分工：**创作稿是 `00S_场景稿.md`（开关=开时），04 只是它的镜头化渲染**——给剪辑对位与配音按段读，不承载台词创作：
 
 - **`04_分场剧本.md`**：按场次连续的剧本正文。每场一个场头——场号 + 时空（内/外景、地点、时间）+ 在场人物 + 场次功能 / 冲突点 / 状态变化；正文用动作行（取自分镜的「动作 / 结束状态」）＋逐字对白，每个生成单元的起头插 `〔Sxx · 标题〕（时长／镜数）` 段标，便于对词、配音与剪辑按段核对。对白直接取自分镜数据，不重抄、不润色。
-- **`05_时间轴骨架.md`**：段级表（**集** / 段号 / 标题 / 全片起止时间码 / 集内起止 / 时长 / 镜数 / 台词字数 / 台词估算 / 无台词留白）＋镜级表（镜号 / 起止 / 时长 / 景别 / 台词字数 / 动作）＋上限余量表＋段间交接表＋**分集合计表**（每集时长与集尾时间码）。时间码由逐镜时长累计，与提示词 `At MM:SS.mmm`、文件名的 `NNs` 完全同源。
+- **`05_时间轴骨架.md`**：段级表（**集** / 段号 / 标题 / 全片起止时间码 / 集内起止 / 时长 / 镜数 / 台词字数 / 台词估算 / 无台词留白）＋镜级表（镜号 / 起止 / 时长 / 景别 / 台词字数 / 动作）＋上限余量表＋段间交接表（上段结束状态 ↔ 下段 `**起幅**`，没写起幅才退回上段首镜的起始位置）＋**分集合计表**（每集时长与集尾时间码）。时间码由逐镜时长累计，与提示词 `At MM:SS.mmm`、文件名的 `NNs` 完全同源。
+
+**生成**：`python3 scripts/render_from_board.py <project-dir>`（04 + 05；加 `--prompts` 同时拼提示词骨架）。机器负责场号、段号、镜号、时间码、时长、台词字数、集归属、文件名秒数与收束句；人只写画面与表演。
 
 落实要求：
 1. 三份文档（03 表 / 04 剧本 / 05 骨架）与 `prompts/` 由同一份镜头数据渲染；任何改动先改数据源再重渲染，禁止手改其中一份。
-2. 04 的台词条数按镜头内发声计；与原文引号条数的差异（长台词拆镜）要在 04 里注明。
+2. 04 的台词条数按镜头内发声计；与原文／场景稿的条数差异（长台词拆镜）由 `check_prompts.py --source / --screenplay` 报出并计数（`〔拆〕`、`（新增）`），不在 04 里手写注记——手写注记就是第二份真相。
 3. 05 的总时长必须等于各段时长之和，也等于最后一条提示词的收束句时间码。
 
 ### Phase 3.5 · 粗剪（animatic）
@@ -299,11 +322,13 @@ Details: `references/04-duration-planning.md`.
 | `06_animatic.md` | 镜级粗剪表：全片起止／段-镜／时长／景别／**用哪张场景板**／画面一句话／台词或旁白／声音／转出 |
 | `animatic.srt` | 精确到毫秒的字幕轨，含旁白并标注声源（`旁白：…` / `台词：…`），可直接拖进任何剪辑软件 |
 
-**生成**：`python3 scripts/make_animatic.py <project-dir>`（读 `_build/seg_*.py`，与分镜表同源；项目若已有自己的单源渲染器，用同一套逻辑输出即可）。
+**生成**：`python3 scripts/make_animatic.py <project-dir>`（seg 模块疑似卡死时加 `--table` 强制从 03 取数）。两条取数路线自动选——有 `_build/seg_*.py` 就全字段同源渲染（推荐，图/声音/转场都准）；没有 `_build` 就直接读 `03_导演分镜表.md` 出「节奏版」（时长/景别/台词/转出取自表格，没有图），**空脚手架也能先走这一步**。项目若已有自己的单源渲染器，用同一套逻辑输出即可。
 
 **做法**：① 按表把场景板摆进时间线，时长照表；② 拖入 `animatic.srt`；③ 用配音或人声代读走一遍；④ 只记三种问题——哪段让人想快进、哪句听不清、哪个转场生硬；⑤ 回数据改，重跑渲染，再走一遍。
 
 **为什么必须做**：32 段 × 25 秒等于一次成型 11 分钟。若第 3 段才发现"这段 12 秒就够"，前面已经烧掉三条生成成本和一次重排。粗剪只花几十分钟，改的是文字。
+
+跑完 `check_cross.py` 会顺带核一遍：**06 的镜数与总长必须等于 03**；改了 03 的时长或段序却没重做粗剪，它会直接报「粗剪该重做了」。`06` 还不存在时它只 WARN，但约束 #29 要求生成前必须有。
 
 **注意**：粗剪只看节奏与信息，不看表演。表演问题要到生成后才看得见，但**节奏问题在文字阶段就能定死**——这也是它比"先出几段试试"更划算的原因。
 
@@ -347,11 +372,13 @@ Chinese writing template, field-by-field wording and the optional English versio
 
 ```bash
 # Scaffold a project (folders + inventory, blocking and baseline templates)
-python3 scripts/init_story_project.py <project-dir>
+# --adapt off：原文已是剧本/剧情密度够，不生成 00S_场景稿.md
+python3 scripts/init_story_project.py <project-dir> --title 作品名 [--adapt on|off|ask]
+# 默认 ask：蓝图头部记「改编开关：待定」，不生成 00S——开关只能由用户拍板，脚手架不许替他默认
 
 # Pack a beat sheet into clips under the duration ceiling
 # 节拍类型：台=人物对白，旁=旁白，动=动作；脚本统计旁白占比作参考，不设默认上限
-python3 scripts/plan_segments.py <beats.tsv> --max 25 --rate 4.3   # 短剧把 --max 换成 15
+python3 scripts/plan_segments.py <beats.tsv> --profile cinematic|short   # 短剧 15 秒／叙事片 25 秒；不传会提示片型未指定
 
 # Validate a prompt folder: section order, timeline, dialogue coverage, scene paragraph,
 # per-shot scene plate + left/right framing, no-score, no on-axis delivery,
@@ -361,18 +388,36 @@ python3 scripts/check_prompts.py <prompt-dir> --source <novel.txt> --max 25 --re
 python3 scripts/check_prompts.py <prompt-dir> --rate 4.3 --require-full --strict
 
 # Reconcile 01C_资产生图提示词.md with assets/: every shipped image needs a prompt entry
+# assets/ 里 0 张成品图时它返回 2（"未对账"），不给假 PASS
 python3 scripts/check_assets.py <project-dir>
 
 # 双轨一致性：镜数 / 说话人编号 / 台词正文 / 声线属性，逐文件比对
 python3 scripts/check_prompts.py prompts --pair prompts_cn --require-full --require-scene
 
-# 粗剪：从 _build/seg_*.py 渲染 06_animatic.md + animatic.srt（生成视频前必做）
-python3 scripts/make_animatic.py <project-dir>
+# 台词对账的两种基线：开关=开对 00S 场景稿，开关=关对原文
+# 基线文件不存在会直接 rc=2 退出，不会「每份 PASS + 一句读取失败」地假绿
+python3 scripts/check_prompts.py prompts --screenplay 00S_场景稿.md --require-full
+python3 scripts/check_prompts.py prompts --source 原文.txt --max 25 --require-scene
+
+# 单源渲染：以 03 为唯一镜头数据源，渲染 04_分场剧本 / 05_时间轴骨架（可选同时拼装 prompts）
+# 片型从 02 的画幅栏读；读不出（模板未改/两者都写）直接退出，打印二选一的问题，不猜
+python3 scripts/render_from_board.py <project-dir> [--prompts] [--clean-stale] [--profile cinematic|short]
+# --prompts 时若有段缺 _build/en 正文或缺镜正文，返回 1 并报「prompts/ 不完整」，不再静默 rc=0
+
+# 跨层轻核对：场号 / 段镜数 / 时长 / 集归属 / prompts 文件名秒数 / 00S 台词是否落进 03
+# 另核：开关=开却没有 00S（ERROR）、开关=关却留着 00S（WARN）、06 镜数与总长是否等于 03
+# 还核：段标题括号时长 vs 镜和、00S 旁白与拆句是否按顺序落进 03
+python3 scripts/check_cross.py <project-dir>
+
+# 粗剪：有 _build 走全字段，没有就按 03 分镜表出节奏版（生成视频前必做）
+python3 scripts/make_animatic.py <project-dir>            # 有 _build/seg_*.py 走全字段，否则回落 03 节奏版
+python3 scripts/make_animatic.py <project-dir> --table    # 强制走 03 节奏版（seg 模块导入卡住时的逃生口）
 
 # 镜头体检：读 03_导演分镜表.md，核运动镜/大景别/近景组/短切配额与转场数
-python3 scripts/check_lens.py <project-dir> --profile cinematic|short --exempt 4
+# --profile 省略时同样读 02；读不出则按叙事片口径并在输出首行说明「片型未确认」
+python3 scripts/check_lens.py <project-dir> [--profile cinematic|short] [--exempt 4]
 
-# 改模板/改校验器之后先跑它：20 例回归（提示词规则 + 分镜表解析 + 片型口径差异）
+# 改模板/改校验器之后先跑它：全量回归（提示词规则 + 分镜表解析 + 片型口径差异 + 场景稿对账）
 python3 scripts/selftest.py
 ```
 
@@ -396,41 +441,49 @@ python3 scripts/selftest.py
 
 ### 单源渲染（避免"两份手写真相"）
 
-03 分镜表 / 04 分场剧本 / 05 时间轴 / prompts 必须从**同一份镜头数据**渲染，禁止手改其中任何一份。实测最省事的结构：
+03 分镜表 / 04 分场剧本 / 05 时间轴 / prompts 必须从**同一份镜头数据**渲染，禁止手改其中任何一份。本 skill 自带两层：
 
 ```
 <project>/
+├── 03_导演分镜表.md          ← 结构数据的唯一源（场/段/镜/时长/景别/机位/动作/对白/转出）
 ├── _build/
-│   ├── registry.py     # A/E/P 编号 → 唯一文件名 + 定义句 + 保留度短句
-│   ├── seg_a.py …      # 每段：标题/场次/环境/摘要/环境声/镜头数组（含时长与 <d> 正文）
-│   └── build.py        # 校验 → 规范化机位 → 自动编号 → 渲染四处产物
+│   ├── en/S01.txt …          ← 每段的英文（或中文）正文：summary/style/env/sound/subjects/shots
+│   └── cn/S01.txt …          ← 可选，中文对照轨正文
+├── 04_分场剧本.md            ← render_from_board.py 渲染
+├── 05_时间轴骨架.md          ← render_from_board.py 渲染
+└── prompts/S01_标题_NNs.txt  ← render_from_board.py --prompts 拼装
 ```
 
-改片长、改台词、加旁白、对调段序，全在 `_build/` 里改一次再重跑；四处产物与文件名里的秒数会一起变。手改任何一处，下一次重渲染就会被覆盖——这正是它该有的行为。
+- **机器负责的**：场号、段号、镜号、时间码（`At MM:SS.mmm`）、时长、台词字数与留白、集归属、文件名里的 `NNs`、末镜收束句、`<Subject N>`/`<Picture N>` 编号、`retention_analysis` 行、`<d>[Chinese] …</d>` 台词逐字。
+- **人负责的**：`02C` 的视听决策，以及 `_build/en/` 里的画面/表演/环境句（这三样机器写不出来，写出来也是模板腔）。
+- 台词与镜头数据只改两处：台词改 `00S_场景稿.md`（开关=开）或原文（开关=关），切镜与时长改 `03`。`check_cross.py` 对台词是**按场拼起来核**的——一句话被拆到两镜、只要按顺序拼回仍连得上就算落位；旁白（`（旁白·N1）正文`）同样要落进 03 的对白列。改完跑一次 `render_from_board.py [--prompts]`，再跑 `check_cross.py` 核一遍——**它会抓"改了 03 忘重渲染"和"提示词文件名秒数还是旧的"**。
+- 想换一套自己的渲染器（如 `_build/build.py` + `seg_*.py`）也行：只要同样从 03（或同一份数据）出四处产物，并让 `check_cross.py` 能对上。
 
 ## Deliverables
 
 ```
 <project>/
 ├── 00_改编蓝图.md          核心设定（含片型/画幅初判）/ 人物小传与关系网 / 场次序列表 / 分集与钩子表 / 旁白分配表（含归属与声线）
+├── 00S_场景稿.md           场景稿（**开关=开时才交付**）：场头 + 功能行 + 预估时长 + 动作行 + 逐字对白 + 旁白；台词唯一文字定稿地
 ├── 01_资产清单.md          characters / scenes / props + numbers + anchors + blocking
 ├── 01B_考据笔记.md         年代/地域/民族/服饰/器物/习俗/影像传统 + 每条改动了什么
 ├── 01C_资产生图提示词.md   每张 A/E/P 的逐字出图提示词（尺寸/参考图/fidelity/废弃重出记录），与 assets/ 文件名一一对应
 ├── 02_视觉基准.md          baseline derived from the research notes, never re-tuned
 ├── 02C_导演工作台本.md     定调 / 台词-表演对齐表 / 动作编排 / 视觉决策 / 连续性清单
-├── 03_导演分镜表.md        分集表 + 段汇总 + 十一列镜头表（只执行工作台本决策；格式与 check_lens.py 同构）
-├── 04_分场剧本.md          全片连续剧本：场头（时空/在场/目标—冲突—状态）+ 动作行 + 逐字对白 + 〔Sxx〕段标
+├── 03_导演分镜表.md        分集表 + 段汇总 + 十二列镜头表（只执行工作台本决策；格式与 check_lens.py 同构）
+├── 04_分场剧本.md          镜头稿：由 03 渲染（场头 + 动作行 + 逐字对白 + 〔Sxx〕段标），供对词/配音/剪辑；**不是创作稿**，创作稿是 00S
 ├── 05_时间轴骨架.md        段级与镜级起止时间码、时长、台词字数与留白、25 s 余量、段间交接
 ├── 06_animatic.md          镜级粗剪表（用哪张图/停多久/谁说/声音/转出）
 ├── animatic.srt            精确到毫秒的字幕轨，拖进剪辑软件即可对时间
 ├── assets/                 A/E/P named images
 ├── prompts/                S01_标题_11s.txt … Sxx_标题_17s.txt，一段一个文件，**英文正文**（官方要求 body in English），文件名必须带本段时长秒数
 ├── prompts_cn/             同名同序的中文对照轨，供人校对；与 prompts/ 同源渲染，禁止只改一侧
-├── _build/                 （可选，推荐）镜头数据 + 渲染脚本，03/04/05/prompts 由它一次生成
+├── _build/en/              （可选）提示词正文的人写部分：summary/style/env/sound/subjects/shots，一段一个文件
+├── _build/cn/              （可选）中文对照轨正文；缺省则由机器只拼英文轨
 └── 原文_校对.txt            （可选）按段落归一、引号完整的原文，供 --source 逐句比对
 ```
 
-**段号约定**：正段用 `S01…Sxx`；**插入段或拆段**用后缀 `S01b`、`S04b`，插在被插段的后面、后续段号不动——这样分镜表、导演台本、资产清单里已有的段号引用不会全盘作废。后缀段与主段共用同一套 A/E/P 板，并在提示词里注明"接续/插入"关系。
+**段号约定**：正段用 `S01…Sxx`；**插入段或拆段**用后缀 `S01b`、`S04b`（统一小写后缀、两位数字），插在被插段的后面、后续段号不动——这样分镜表、导演台本、资产清单里已有的段号引用不会全盘作废。后缀段与主段共用同一套 A/E/P 板，并在提示词里注明"接续/插入"关系。
 
 ## Common failure modes
 
@@ -449,7 +502,12 @@ python3 scripts/selftest.py
 - **图出了却没记提示词** → 想改一处颜色只能重写一条，脸就变了；或换模型后无法判断差异来自哪。出图当次就抄进 `01C`，不要事后补
 - **只记"精简版"提示词**（省掉负面清单与尺寸）→ 重出时把已经修掉的老毛病又放回来（例：19 世纪室内出现电灯）
 - Dialogue silently trimmed → run the coverage check instead of trusting a read-through
-- **分场剧本与分镜表对不上、时间轴与提示词时长不一致** → 出现了第二份手写真相。03/04/05 与 prompts 必须从同一份镜头数据渲染，改数据源后整体重出
+- **分场剧本与分镜表对不上、时间轴与提示词时长不一致** → 出现了第二份手写真相。03/04/05 与 prompts 必须从同一份镜头数据渲染，改数据源后整体重出：`render_from_board.py [--prompts]` → `check_cross.py`
+- **改了 03 的一段时长，忘了重渲染** → 04 的〔Sxx〕还写 6 秒、05 总长还是旧的、提示词文件名还叫 `_6s`。`check_cross.py` 会逐段对镜数与时长、逐文件对 `NNs`，一次报全
+- **场景稿与 04 各长一套（台词条数不同、动作描述两样）** → 又把剧本当成了第二个创作现场；台词与动作只改 `00S_场景稿.md`，03/04 重新渲染，不许反向手改 04
+- **开关=开，但项目里根本没有 00S**（改名、删了、或从别处拷了 03）→ 台词基线消失，后面的覆盖率检查全部失去意义；`check_cross.py` 会报 ERROR，先补 00S 再做别的核对
+- **基线路径写错却拿到一片 PASS**（`--source`/`--screenplay` 指向不存在的文件）→ 覆盖率检查被静默跳过；现在基线不存在直接 rc=2 退出，看到「PASS」却没有对账段落，就是没跑对
+- **擅自把改编开关关掉，却在原文上顺手润色台词** → 关掉只是跳过 00S，台词照样逐字；润色一律算违约，用户要改才改并留原文对照
 - **旁白配成了与叙述者相反性别的声音** → 蓝图旁白表漏填归属与声线；第一人称回忆体必须登记为视角人物本人的性别年龄声线，提示词旁白句先标声线再写台词
 - **画幅或片型临时摇摆** → Phase 2 未先拍板；先让用户选定 16:9 叙事片 / 9:16 竖屏短剧，写进视觉基准，再出图定段长
 - **分镜表格式自创**（没有 `## 场 N` 标题、表头不写「景别/时长」）→ `check_lens.py` 读不到镜头行，配额统计全部作废；照模板标题写

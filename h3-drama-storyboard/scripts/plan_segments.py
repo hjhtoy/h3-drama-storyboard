@@ -9,8 +9,12 @@
     台	12	伙计们，别放走它！如今咬人可不行！    # 也可手动指定字数
 
 用法:
-    python3 plan_segments.py beats.tsv --max 25 --rate 4.3 [--out 03_骨架.md] [--margin 1.2]
-        [--narration-cap 0.35（可选阈值，不传不告警）]
+    python3 plan_segments.py beats.tsv [--profile cinematic|short] [--max 25] [--rate 4.3]
+        [--out 03_骨架.md] [--margin 1.2] [--narration-cap 0.35（可选阈值，不传不告警）]
+
+  片型决定默认上限：cinematic 25 秒｜short（竖屏短剧）15 秒，因为短剧单条 8–15 秒。
+  --max 一旦显式传入，就压过片型默认值。
+  两列也能跑：`台\t你竟敢咬人`（省略第二列，字数自动统计）。
 
 输出: 段号、段内起止秒、段时长、镜头数、内容摘要、全片总长与条数、旁白字数占比。
 旁白占比仅作参考统计，不设默认上限；只有显式传入 --narration-cap 时才对超 cap 告警。
@@ -27,13 +31,33 @@ def cjk_len(s):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tsv")
-    ap.add_argument("--max", type=float, default=25.0, help="单条时长上限（秒）")
+    ap.add_argument("--profile", choices=["cinematic", "short"], default=None,
+                    help="片型：不传时按叙事片 25 秒上限并在输出里提示，请与 02 的拍板一致")
+    ap.add_argument("--max", type=float, default=None,
+                    help="单条时长上限（秒）；不传则按片型取 25 / 15")
     ap.add_argument("--rate", type=float, default=4.3, help="中文语速（字/秒）")
     ap.add_argument("--margin", type=float, default=1.2, help="台词余量（秒）")
     ap.add_argument("--out", default=None, help="把骨架写入文件")
     ap.add_argument("--narration-cap", type=float, default=None,
                     help="可选：旁白字数占（对白+旁白）的上限；不传则只统计不告警")
     a = ap.parse_args()
+    guessed = a.profile is None and a.max is None
+    if a.profile is None:
+        a.profile = "cinematic"
+    if a.max is None:
+        a.max = 15.0 if a.profile == "short" else 25.0
+    if guessed:
+        print("（提示）片型未指定：按叙事片 cinematic 取 25 秒上限。"
+              "若这部是竖屏短剧，请加 --profile short（8–15 秒），与 02 的拍板保持一致。")
+
+    def num(val, default):
+        """允许 "-"（自动）、整数、小数。返回 (是否自动, 值)。"""
+        if val in ("-", ""):
+            return True, float(default)
+        try:
+            return False, float(val)
+        except ValueError:
+            raise SystemExit(f"第二列不是数字: {val!r}（写 - 表示自动，或写秒数/字数）")
 
     shots = []
     n_dialog = n_narr = 0
@@ -43,22 +67,28 @@ def main():
             if not line.strip() or line.startswith("#"):
                 continue
             parts = line.split("\t")
-            if len(parts) < 3:
-                print(f"第 {ln} 行格式错（需要三列）: {line[:40]}")
+            if len(parts) == 2:  # 两列：第二列当正文，数量自动
+                kind, val, text = parts[0].strip(), "-", parts[1].strip()
+            elif len(parts) >= 3:
+                kind, val, text = parts[0].strip(), parts[1].strip(), "\t".join(parts[2:]).strip()
+            else:
+                print(f"第 {ln} 行格式错（至少两列：台/旁/动 + 内容）: {line[:40]}")
                 return 2
-            kind, val, text = parts[0].strip(), parts[1].strip(), parts[2].strip()
             if kind.startswith("台"):
-                n = cjk_len(text) if val in ("-", "") else int(val)
+                auto, v = num(val, 0)
+                n = cjk_len(text) if auto else int(round(v))
                 dur = max(2, round(n / a.rate + a.margin))
                 n_dialog += n
                 shots.append((dur, f"台词[{n}字] {text[:24]}"))
             elif kind.startswith("旁"):
-                n = cjk_len(text) if val in ("-", "") else int(val)
+                auto, v = num(val, 0)
+                n = cjk_len(text) if auto else int(round(v))
                 dur = max(2, round(n / a.rate + a.margin))
                 n_narr += n
                 shots.append((dur, f"旁白[{n}字] {text[:24]}"))
             elif kind.startswith("动"):
-                dur = int(val) if val not in ("-", "") else 3
+                auto, v = num(val, 3)
+                dur = 3 if auto else max(0.5, v)
                 shots.append((dur, f"动作 {text[:24]}"))
             else:
                 print(f"第 {ln} 行类型未知（应为 台/旁/动）: {kind}")

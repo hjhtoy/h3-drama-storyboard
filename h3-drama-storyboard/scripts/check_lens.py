@@ -7,7 +7,7 @@
   python3 scripts/check_lens.py <project-dir> --profile short
   python3 scripts/check_lens.py <project-dir> --motion 0.08 --wide 0.12 --short 2.0
 
-解析口径（与 init_story_project.py 生成的模板严格同构，也与 SKILL.md Phase 3 的十一列一致）：
+解析口径（与 init_story_project.py 生成的模板严格同构，也与 SKILL.md Phase 3 的十二列一致）：
   场标题：`## 场 1｜…`（可选 `## EP02｜场 3｜…`）
   段标题：`### S01 · <标题>`（插入段 `### S04b · …`）
   镜头表：首行为表头，必须含「景别」与「时长」两列；其余列按表头名取，不按位次取。
@@ -115,13 +115,29 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project")
     ap.add_argument("--file", default="03_导演分镜表.md")
-    ap.add_argument("--profile", choices=sorted(PROFILES), default="cinematic",
-                    help="片型：cinematic=叙事片（默认）/ short=竖屏短剧")
+    ap.add_argument("--profile", choices=sorted(PROFILES), default=None,
+                    help="片型：不传就读 02_视觉基准.md 的画幅栏；读不出按叙事片口径并提示")
     ap.add_argument("--motion", type=float, default=None, help="运动镜头配额，默认按片型")
     ap.add_argument("--wide", type=float, default=None, help="大景别配额，默认按片型")
     ap.add_argument("--short", type=float, default=None, help="短切阈值秒数，默认按片型")
     ap.add_argument("--exempt", default="", help="豁免的场号，逗号分隔，如 4")
     a = ap.parse_args()
+
+    prof_note = ""
+    if a.profile:
+        prof_note = "命令行指定"
+    else:
+        # 片型以 02 的拍板为准；读不出就不猜，按叙事片口径核对并明确提示
+        try:
+            import render_from_board as _R
+            a.profile, why = _R.detect_profile(a.project)
+        except Exception as e:                                    # noqa: BLE001
+            a.profile, why = None, "读不到 02 的判定（%s）" % e
+        if a.profile:
+            prof_note = why
+        else:
+            a.profile = "cinematic"
+            prof_note = "片型未确认，按叙事片口径核对——请先让用户拍板并写进 02 画幅栏"
 
     prof = PROFILES[a.profile]
     q_motion = prof["motion"] if a.motion is None else a.motion
@@ -141,22 +157,53 @@ def main():
     n = len(rows)
     sizes = Counter(r["size"] for r in rows)
     motion = [r for r in rows if any(w in r["cam"] for w in MOTION)]
-    wide = sum(v for k, v in sizes.items() if k in WIDE)
-    close = sum(v for k, v in sizes.items() if any(k.startswith(c) for c in CLOSE))
+
+    def _hit(cell, words):
+        """景别匹配按包含判断：`全景（俯）`、`大远景`、`中近景` 都要能算进去。"""
+        return any(w in cell for w in words)
+
+    wide = sum(v for k, v in sizes.items() if _hit(k, WIDE))
+    close = sum(v for k, v in sizes.items() if _hit(k, CLOSE))
     shorts = [r for r in rows if r["dur"] and r["dur"] <= q_short + 1e-6]
+    total = sum(r["dur"] for r in rows)
+    no_dur = [r for r in rows if not r["dur"]]
+
     groups = OrderedDict()
     key = "scene" if any(r["scene"] is not None for r in rows) else "seg"
     for r in rows:
         groups.setdefault(r[key], []).append(r)
-    covered = {r[key] for r in shorts}
-    exempt = {int(x) for x in a.exempt.split(",") if x.strip().isdigit()} if key == "scene" else set()
-    gap = set(groups) - covered
+
+    raw_ex = [x.strip() for x in a.exempt.split(",") if x.strip()]
+    if key == "scene":
+        exempt = {int(x) for x in raw_ex if x.isdigit()}
+    else:
+        exempt = {x for x in raw_ex if re.fullmatch(r"S\d+b?", x)}
+    judged = OrderedDict((g, rs) for g, rs in groups.items() if g not in exempt)
+    covered = {g for g, rs in judged.items()
+               if any(r["dur"] and r["dur"] <= q_short + 1e-6 for r in rs)}
+    need = prof["shorts_min"]
+    short_bad = [g for g, rs in judged.items()
+                 if len([r for r in rs if r["dur"] and r["dur"] <= q_short + 1e-6]) < need]
     trans = [(r["seg"], r["no"], r["out"]) for r in rows if r["out"] and r["out"] != "硬切"]
 
-    print("镜头体检（片型 %s）：%d 镜 / %d %s" % (a.profile, n, len(groups), "场" if key == "scene" else "段"))
+    print("镜头体检（片型 %s）：%d 镜 / %d %s ｜ 合计 %.1f 秒" % (
+        a.profile, n, len(groups), "场" if key == "scene" else "段", total))
+    if prof_note:
+        print("  片型依据：%s" % prof_note)
     if key == "seg":
         print("  提示：分镜表没有 `## 场 N` 标题，按段分组统计短切覆盖率")
+    if None in groups:
+        print("  提示：有 %d 镜不在任何场/段标题下（标题格式须为 `## 场 N` 或 `### S01`）"
+              % len(groups[None]))
+    if exempt:
+        print("  豁免：%s（%s）" % ("、".join(map(str, sorted(exempt, key=str))), "场" if key == "scene" else "段"))
+    if no_dur:
+        print("  提示：%d 镜未填时长（这些镜不计入短切与总时长）：%s"
+              % (len(no_dur), "、".join("%s-%d" % (r["seg"] or "?", r["no"]) for r in no_dur[:6])))
     print("景别：" + "、".join("%s %d" % (k or "(空)", v) for k, v in sizes.most_common()))
+    if not any(k for k in sizes if k):
+        print("\n03 的景别列还是空的——先把景别/时长/转出填上再来体检（现在判配额等于拿空表开会）")
+        return 2
     ok = True
 
     def judge(name, val, quota, ok_flag, extra=""):
@@ -174,15 +221,11 @@ def main():
     if q_close:
         judge("近景组", "%d 镜" % close, "%.1f%%" % (close / n * 100),
               close / n >= q_close, "（≥%.0f%%）" % (q_close * 100))
-    need = prof["shorts_min"]
-    per_gap = [g for g in gap if g not in exempt]
-    ok_short = (not per_gap) and all(
-        len([r for r in g if r["dur"] and r["dur"] <= q_short + 1e-6]) >= need for g in groups.values())
     judge("≤%.1f 秒短切" % q_short, "%d 镜" % len(shorts),
-          "覆盖 %d/%d %s" % (len(covered), len(groups), "场" if key == "scene" else "段"),
-          ok_short and bool(shorts), "（每%s ≥%d）%s" % (
+          "覆盖 %d/%d %s" % (len(covered), len(judged), "场" if key == "scene" else "段"),
+          (not short_bad) and bool(shorts), "（每%s ≥%d）%s" % (
               "场" if key == "scene" else "段", need,
-              "　不足：%s" % "、".join(map(str, sorted(per_gap))) if per_gap else ""))
+              "　不足：%s" % "、".join(str(g) for g in sorted(short_bad, key=str)) if short_bad else ""))
 
     if trans:
         print("\n设计过的转场 %d 处：" % len(trans))

@@ -3,7 +3,7 @@
 """在指定目录建立短剧项目的骨架：文件夹 + 三个模板文件。
 
 用法:
-    python3 init_story_project.py <项目目录> [--title 作品名] [--force]
+    python3 init_story_project.py <项目目录> [--title 作品名] [--force] [--adapt on|off]
 """
 import argparse
 import os
@@ -12,6 +12,8 @@ import sys
 BLUEPRINT = """# 00 改编蓝图 · {title}
 
 > 先定戏再拆资产；原著对话逐字不改，其余叙述 / 描写 / 心理 / 议论按本蓝图丰富拓展；可按剧情需要新增对白与旁白。规则见技能 `references/06-screenplay-adaptation.md`。
+>
+> **改编开关：{adapt}**（开＝先写 `00S_场景稿.md`，台词在该层定稿再切镜；关＝原文已是剧本或剧情密度够，跳过 00S，台词基线仍是原文）。开关是 Phase 0 第一件事问出来的，别自己填。
 
 ## 一、核心设定
 
@@ -122,7 +124,7 @@ INVENTORY = """# 01 资产清单 · {title}
 
 - 行动轴（A 轴）：
 - 相对位置：
-- 机位规矩：双人对话沿 A 轴取侧 90° 或越肩，视线与光轴夹角 ≥ 20°
+- 机位规矩（按 02 的片型）：叙事片——双人对话沿 A 轴取侧 90° 或越肩，视线与光轴夹角 ≥20°；竖屏短剧——可用正面近景，视线偏离镜头 ≥10°、绝不看镜头
 """
 
 BASELINE = """# 02 视觉基准（一次定版，全项目勿改）
@@ -133,8 +135,8 @@ BASELINE = """# 02 视觉基准（一次定版，全项目勿改）
 | 片基 | |
 | 布光 | |
 | 背景 | 灰白无缝影棚（#E8E8E8–#F2F2F2，不带青/绿/蓝倾向） |
-| 视线 | 一律不看镜头，视线偏轴 20°–40° |
-| 画幅 | 视频画幅（用户拍板：16:9 横屏 / 9:16 竖屏）；横屏人物板与场景板 1536×1024，竖屏 1024×1536；道具板 1536×2304 |
+| 视线 | 按片型：叙事片一律不看镜头、视线偏轴 20°–40°；竖屏短剧允许正面近景/特写，视线偏离镜头 ≥10°、禁看镜头 |
+| 画幅 | **待用户拍板，二者只留一个**：16:9 横屏（叙事片 cinematic，单段 ≤25 秒）／9:16 竖屏（短剧 short，单段 8–15 秒）。拍板后把这行改成一个，例如 `16:9 横屏（叙事片 cinematic）；人物板与场景板 1536×1024；道具板 1536×2304` |
 | 旁白声线 | 归属（视角人物内心 / 全知旁白）＋ 声线（性别 / 年龄段 / 音色）；角色旁白声线与角色一致 |
 | 主色锚点 | |
 | 禁止 | 现代配饰、现代鞋型、过度磨皮、直视镜头、画面内文字 |
@@ -332,9 +334,10 @@ BOARD = """# 03 导演分镜表 · {title}
 **起幅**：承上（本集第一镜写"无"）。
 **说明**：本段只完成哪一层意思。
 
-| # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 1 | | 越肩 / 侧 90° / 侧 45° / 侧背（short 可用正面近景但视线偏 ≥10°，禁看镜头） | A01 · E01 | | | | 3s | | | 硬切 |
+| # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 说话人 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | | 越肩 / 侧 90° / 侧 45° / 侧背（short 可用正面近景但视线偏 ≥10°，禁看镜头） | A01 · E01 | | | 母亲 | | 3s | | | 硬切 |
+| 2 | | 侧 45° | A01 · E01 | | | 旁白·N1 | | 3s | | | 硬切 |
 """
 
 
@@ -427,11 +430,68 @@ PROMPTS_DOC = """# 01C 资产生图提示词 · {title}
 """
 
 
+BUILD_EN_README = """# _build/en/ —— 提示词正文（人写，机器拼装）
+
+`scripts/render_from_board.py --prompts` 会读这个目录：每段一个文件 `S01.txt`、`S02b.txt`……，
+与 `03_导演分镜表.md` 的段号一一对应。**机器负责结构**（场号/镜号/时间码/时长/台词逐字/
+`<Subject N>` 与 `<Picture N>` 编号/文件名里的 NNs/末镜收束句），**你只写画面与表演**。
+
+## 文件格式（键值行 + shots 块）
+
+```
+summary: 一句英文摘要（本段发生了什么）
+style: 全片风格句（胶片质感/光比/色彩/颗粒/画幅）
+env: 本段环境（地面材质、背景固定物、光位；可由 02C 第二节直接搬）
+sound: 环境声 1–4 句（底噪/前景/事件；别写配乐）
+music: N/A
+A01: is the father, a clerk in a grey wool coat, brass watch chain …（形制照 01_资产清单.md 的锚点）
+E01: is the dining room at night, oval table under the oil lamp, waxed boards …（场景条目必须写全）
+P01: is the brass watch, worn case, hair-thin scratch on the lid.
+A01 retention: partially_preserved - only hands and the watch chain enter frame.（可省，省了默认 fully_preserved）
+shots:
+1: 画面与机位正文；**每镜必须写**「本镜场景取 {{E01}}（E01 板）：机位在…；画面左侧…；画面右侧…；脚下…；光位…」
+2: 第二镜正文（不必写 At MM:SS.mmm，机器会插）
+```
+
+## 三条硬规矩
+
+1. **资产用占位符**：正文里写 `{{A01}}` `{{E01}}` `{{P01}}`，机器换成 `<Subject N>` 并按出场顺序编号；正文里**不要**手写 `<Subject 1>`，更不要写文件名与 `<Picture N>`。
+2. **台词不要抄**：`<d>[Chinese] …</d>` 由机器从 03 的「对白」列逐字生成——**对白和旁白都走这一条**（官方规范里旁白也必须是 `<d>`，它同样是被念出来的话）。你在正文里只写声源句（谁在说、什么音色、语速）与画面：人物的写作 `<Subject 1> (S1) says in a flat, tired middle-aged female voice,`，旁白的写作 `The boy narrator's voiceover says: (S3) <d>…</d>` 前面的那半句。**说话人不要写进对白列**，写进 03 的「说话人」列；旁白行在那一列写 `旁白·N1`（回指蓝图旁白表），机器会自动为它生成 `<d>`。
+3. **每镜都要点名取景板并写画左画右**：只写"背景是木桌与窗"这种通稿，`check_prompts.py --require-scene` 会判不通过——它对任何机位都成立，等于没写。
+
+改片长/改台词/调段序：改 `03`（或 `00S`）→ `python3 scripts/render_from_board.py <project> --prompts` → `python3 scripts/check_cross.py <project>`。
+"""
+
+SCENE = """# 00S 场景稿 · {title}
+
+> 开关＝开时才写本文件；台词逐字取自原文。`〔拆〕` = 同一句在句读处拆到两处、字面未改；`（新增）` = 本层新写的连接/反应句。
+> 本文件是**台词唯一文字定稿地**：03 只切镜，04 只是镜头化渲染。规则见 `references/08-screenplay.md`。
+
+## 场 1｜<地点>｜<内/外景·时间>｜<在场人物>
+
+功能：<建立处境/铺垫欲望/推进关系/冲突升级/转折揭示/高潮/余韵>｜冲突：<谁要什么、卡在哪>｜入场：<状态> → 出场：<状态>
+预估：__ 秒
+
+<动作行：现在时、只写拍得到的；一段不超过三行；手里有活计>
+
+<人物甲>：<原文台词，逐字>
+<人物乙>：<原文台词，逐字>
+<人物甲>：<〔拆〕拆出来的后半句>
+（旁白·N1）<旁白正文，压在上面的可见动作上>
+<人物乙（新增）：连接性或反应性的一句>
+
+<场末动作：这场收在哪个完成或不完成的动作上>
+"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--title", default="未命名作品")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--adapt", choices=["on", "off", "ask"], default="ask",
+                    help="剧本改编层开关：on=生成 00S_场景稿.md / off=原文已是剧本或剧情密度够，跳过本层 / "
+                         "ask（默认）=不替用户拍板，蓝图里记「待定」，等 Phase 0 问过用户再定")
     a = ap.parse_args()
 
     root = os.path.abspath(a.dir)
@@ -439,11 +499,12 @@ def main():
         print(f"目录已存在且非空：{root}\n如需覆盖模板请加 --force（不会删除已有图片）")
         return 2
 
-    for sub in ["assets", "assets/_备选", "prompts"]:
+    for sub in ["assets", "assets/_备选", "prompts", "prompts_cn", "_build/en"]:
         os.makedirs(os.path.join(root, sub), exist_ok=True)
 
+    adapt_txt = {"on": "开", "off": "关"}.get(a.adapt, "待定（Phase 0 必须先问用户，不许默认）")
     files = {
-        "00_改编蓝图.md": BLUEPRINT.format(title=a.title),
+        "00_改编蓝图.md": BLUEPRINT.format(title=a.title, adapt=adapt_txt),
         "01_资产清单.md": INVENTORY.format(title=a.title),
         "01B_考据笔记.md": RESEARCH,
         "01C_资产生图提示词.md": PROMPTS_DOC.format(title=a.title),
@@ -451,6 +512,9 @@ def main():
         "02C_导演工作台本.md": DIRECTOR.format(title=a.title),
         "03_导演分镜表.md": BOARD.format(title=a.title),
     }
+    if a.adapt == "on":
+        files["00S_场景稿.md"] = SCENE.format(title=a.title)
+    files["_build/en/README.md"] = BUILD_EN_README
     for name, body in files.items():
         p = os.path.join(root, name)
         if os.path.exists(p) and not a.force:
@@ -460,17 +524,29 @@ def main():
             f.write(body)
         print(f"已生成 {name}")
 
+    if a.adapt == "ask":
+        print("\n改编开关＝待定：开工第一件事是先问用户（开／关），别把默认值当成用户的决定。")
     print(f"\n项目骨架就绪：{root}")
+    step05 = ("→ 填 00S_场景稿.md（场头+功能行+动作行+逐字对白+旁白；台词在这一层定稿，〔拆〕与（新增）按规则标）"
+              if a.adapt == "on" else
+              ("→ 改编开关=关：跳过 00S，原文台词直接进 03；台词照样逐字，不许顺手润色"
+               if a.adapt == "off" else
+               "→ 第一件事先问用户改编开关（开＝走 00S 场景稿／关＝原文直接拆），答案写进 00_改编蓝图.md 头部；"
+               "没问出来之前不要建 00S、也不要按默认值开工"))
     print("下一步（顺序不可换）：填 00_改编蓝图.md（场次目标/冲突/转折 + 分集钩子 + 旁白分配，用户拍板）"
+          + step05 +
           "→ 1A 列资产骨架（编号与剧情功能，先不写形制）"
           "→ 1B 联网做 01B_考据笔记.md"
           "→ 1C 回填 01_资产清单.md 的形制与锚点"
           "→ 据考据定 02_视觉基准.md（片型/画幅/字幕安全区拍板）"
-          "→ 填 02C 一至五节（定调与视觉决策，出板前定稿）"
+          "→ 填 02C 第一、二节（定调与视觉决策，出板前定稿；三至七节等出板后）"
           "→ 出定场板与机位板（每出一张就把提示词抄进 01C_资产生图提示词.md）"
           "→ 填 02C 余下各节（表演对齐/调度/动作编排/连续性）"
           "→ 填 03_导演分镜表.md（只执行台本决策）"
-          "→ 写 prompts/（英文正文）与 prompts_cn/（中文对照），文件名 Sxx_标题_NNs.txt，同源渲染")
+          "→ 跑 scripts/render_from_board.py（出 04 分场剧本 + 05 时间轴）"
+          "→ 在 _build/en/ 写每段正文（格式见 _build/en/README.md）"
+          "→ 跑 scripts/render_from_board.py --prompts（拼 prompts/，文件名自动带秒数）"
+          "→ scripts/check_prompts.py + scripts/check_cross.py 双检")
     return 0
 
 

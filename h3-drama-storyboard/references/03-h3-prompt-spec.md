@@ -221,6 +221,7 @@ so that his profile stands at roughly thirty-five degrees to the lens.
   - 第一人称少年旁白：`The boy narrator, a clear thin teenage male voice, says in an off-screen voiceover …`（画面内人物嘴唇保持闭合）
 - 画外说话：`marks off-screen`，或用 `says in an off-screen voiceover` + `while his lips remain completely closed`（针对画面内闭嘴的角色）
 - **逐字保留原文**，只做标点规范化；省略号保留原样；新增对白按人物身份与基准音色写，不替原著下判断
+- **`<d>` 里只放被说出的字**：说话人、`(S1)` 编号、声线描述一律写在 `<d>` 之外。混进去会被一起念出来（例：`<d>[Chinese] 母亲：你去把账付了。</d>` 会念「母亲」两个字）。旁白同理——它是被念出来的话，进 `<d>`，但声源句在 `<d>` 前面
 - 跨镜连续台词用 `<scenetrans>` 并在两侧都注明音频延续
 
 ## 6. 关闭配乐（实测教训）
