@@ -9,6 +9,7 @@
     --source  原文文件，提供后做「台词覆盖率」比对（缺一句即报错）
     --max     单条时长上限，默认 25 秒
     --require-scene  要求每段挂 E 系列场景资产、写「本段环境」，且每一镜都点名本镜取景板并写清画左画右（默认仅告警）
+    --profile  cinematic=叙事片（禁怼脸/直视镜头，默认）/ short=竖屏短剧（允许正面近景，只禁看镜头）
     --strict  把全部 WARN 升级为失败
 
 退出码: 0 全通过 / 1 有错误 / 2 参数问题
@@ -32,8 +33,10 @@ TASK_TYPES = {
     "keyframe completion", "reference generation", "video editing",
     "video continuation", "audio reuse", "audio reference",
 }
-ON_AXIS = ["looks directly at the camera", "stares into the lens", "faces the camera directly",
-           "直视镜头", "正对镜头", "看向镜头"]
+ON_AXIS_SHORT = ["looks directly at the camera", "looks into the lens", "stares into the lens",
+                 "eye contact with the lens", "直视镜头", "看向镜头", "看镜头"]
+ON_AXIS_CINEMATIC = ON_AXIS_SHORT + ["faces the camera directly", "正面特写", "正对镜头", "frontal close-up"]
+PROFILE_TAXIS = {"cinematic": ON_AXIS_CINEMATIC, "short": ON_AXIS_SHORT}
 
 
 def read(path):
@@ -55,7 +58,7 @@ def split_sections(text):
     return out, [n for _, n in hits]
 
 
-def check_file(path, max_dur, require_scene=False, rate=5.0):
+def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"):
     errs, warns = [], []
     text = read(path)
     name = os.path.basename(path)
@@ -147,9 +150,21 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
         if not (re.search(r"holds through to the end of the video", dd)
                 or re.search(r"镜头保持到本片\s*\d+(?:\.\d+)?\s*秒", dd)):
             warns.append("末镜未写明收束句（镜头保持到本片 X 秒处结束 / holds through to the end）")
-        for w in ON_AXIS:
-            if w in dd.lower() or w in dd:
-                errs.append(f"出现忌讳机位措辞：{w}")
+        on_axis = PROFILE_TAXIS.get(profile, ON_AXIS_CINEMATIC)
+        low = dd.lower()
+        for w in on_axis:
+            pos = low.find(w.lower())
+            if pos < 0:
+                continue
+            # 否定语境放行：不直视镜头 / 禁止看镜头 / never looks into the lens
+            ctx = low[max(0, pos - 12):pos]
+            if re.search(r"不|禁|勿|避免|无需|no |not |never|avoid|without", ctx):
+                continue
+            if profile == "short":
+                errs.append(f"出现「看镜头」措辞：{w}（竖屏短剧允许正面近景，但视线必须偏离镜头 ≥10°，绝不可看镜头）")
+            else:
+                errs.append(f"出现忌讳机位措辞：{w}（叙事片禁怼脸/直视镜头；改越肩、侧 90°/45°/侧背）")
+            break
         # 否定式静态：H3 没有否定通道，"什么都不动"会外溢到整镜（实测见 phileiny 对照）
         NEG_STATIC = [r"什么都不(动|变)", r"谁都不动", r"一动不动", r"没有动", r"站着不动",
                       r"nothing (?:about \w+ )?(?:moves|changes)", r"does not move at all",
@@ -391,6 +406,8 @@ def main():
                     help="双轨比对：与另一条轨（如 prompts_cn）逐文件比对镜数/说话人编号/台词正文/声线属性")
     ap.add_argument("--assets", default=None,
                     help="素材目录，默认提示词目录同级的 assets/；用于对账引用的 PNG 是否真实存在")
+    ap.add_argument("--profile", choices=["cinematic", "short"], default="cinematic",
+                    help="片型：cinematic=叙事片（默认，禁怼脸/直视）/ short=竖屏短剧（只禁看镜头）")
     a = ap.parse_args()
 
     if not os.path.isdir(a.dir):
@@ -407,7 +424,8 @@ def main():
     dialogues = []
     asset_refs = {}
     for f in files:
-        name, errs, warns, sec, pngs = check_file(os.path.join(a.dir, f), a.max, a.require_scene, a.rate)
+        name, errs, warns, sec, pngs = check_file(os.path.join(a.dir, f), a.max, a.require_scene,
+                                                  a.rate, a.profile)
         all_err += len(errs)
         all_warn += len(warns)
         status = "PASS" if not errs else "FAIL"

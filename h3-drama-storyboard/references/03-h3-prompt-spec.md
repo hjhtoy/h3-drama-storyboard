@@ -2,7 +2,7 @@
 
 来源：MiniMax H3 官方提示词指南（base-en / ref-en）。项目实测后补充了可变时长、关配乐、忌正对镜头等约定。
 
-**默认输出中文正文**。字段名、标签、保留度取值、时间码记号保留英文（它们必须是固定字面值），其余全部中文，便于用户直接校对。英文版写法见第 8 节。
+**正本一律英文**（官方 `ref-en.txt` 第 5、217 行明写 `Write the body in English`），另出中文对照轨供人校对（第 0.0 节）。字段名、标签、保留度取值、时间码记号保留英文固定字面值，其余叙述部分写英文；台词在两条轨里都保持原文语言。英文模板见第 0 节，中文对照轨模板见第 8 节。
 
 ## 0.0 双轨交付：英文正文 + 中文对照
 
@@ -40,46 +40,50 @@ The boy narrator's voiceover says: (S3) <d>[Chinese] …</d>
 
 
 
-**为什么不再默认中文正文**：中文字面能过我们自己的校验器，但官方校验脚本按 ASCII 词数统计，中文正文必然报 `W-DD-SHORT`（误报），且模型对英文结构词的跟随更稳。代价是人工校对要靠对照轨。
+**为什么正本用英文**：中文字面能过我们自己的校验器，但官方校验脚本按 ASCII 词数统计，中文正文必然报 `W-DD-SHORT`（误报），且模型对英文结构词的跟随更稳。代价是人工校对要靠对照轨——这不是可选项，交付时必须带 `prompts_cn/`。
 
-## 0. 中文正文模板（照这个填）
+## 0. 英文正本模板（照这个填；中文对照轨同构，见第 8 节）
 
 ```text
 subject_definitions:
-<Subject 1> 是警官奥丘美洛夫，见 A01_奥丘美洛夫_定妆照.png <Picture 1> 与 A01_奥丘美洛夫_四视图.png <Picture 2>：四十五岁上下，体格壮实，深色短发两侧压平，浓眉，上唇蓄短髭；穿深绿呢料双排六扣长大衣，立领，胸前带扣挡风片，肩部军阶肩章；深色带帽檐制帽，黄铜椭圆帽徽；黑色长筒皮靴。
-<Subject 2> 是警察叶尔德林，见 A02_叶尔德林_定妆照.png <Picture 3>：三十五岁，瘦削，棕红色短发，高颧骨、眼裂窄；灰绿及髂短外套，宽黑皮带挂两个方形弹药袋与短刀鞘。
+<Subject 1> is Officer Ochumelov, see A01_奥丘美洛夫_四视图.png <Picture 1>: a heavy-set man of about forty-five, short dark hair flattened at the sides, thick brows, a short moustache; a dark-green woollen double-breasted greatcoat with six brass buttons, stand collar, a buttoned storm flap across the chest, military shoulder boards; a dark peaked cap with an oval brass cockade; black leather boots.
+<Subject 2> is the policeman Yeldyrin, see A02_叶尔德林_四视图.png <Picture 2>: thirty-five, lean, reddish-brown short hair, high cheekbones, narrow eye slits; a grey-green hip-length jacket, a wide black belt carrying two square cartridge pouches and a short sabre.
+<Subject 3> is the market square at midday, see E01_市集广场_空场.png <Picture 3>: a broad open ground of trodden pale dust, two rows of shuttered stalls along the north side, two dark tavern doorways as near-black blocks, rutted wheel tracks running east to west, no figures and no animals. Human entries give the figure and the costume only; the background always comes from this scene entry, and no grey studio seamless may remain.
 
 summary:
-[reference generation] 目标视频开场于空荡的市集广场：<Subject 1> 自东侧穿过空场，<Subject 2> 落后半步端着柳条箩跟在后面；他停步抹过胡须，两人同时转向木柴场方向扬起的尘土。
+[reference generation] The target video opens on an empty market square at midday: <Subject 1> crosses the open ground from the east, <Subject 2> half a step behind him carrying a wicker basket; he stops to wipe his moustache and both turn toward the dust rising by the wood yard.
 
 retention_analysis:
-<Subject 1> (出现于 [Shot 1], [Shot 2]): fully_preserved - 保留其壮实体格、两侧压平的短发、短髭、深绿双排六扣大衣、肩章、带黄铜帽徽的制帽与黑长靴。
-<Subject 2> (出现于 [Shot 2]): fully_preserved - 保留其瘦削体型、棕红短发、灰绿短外套、宽黑皮带与两个弹药袋。
+<Subject 1> (appears in [Shot 1], [Shot 2]): fully_preserved - keep the heavy build, the flattened short hair, the moustache, the dark-green six-button greatcoat, the shoulder boards, the peaked cap with brass cockade and the black boots.
+<Subject 2> (appears in [Shot 2]): partially_preserved - only the lean silhouette, the grey-green jacket and the two pouches are needed here; his face is not in this shot.
+<Subject 3> (appears in [Shot 1], [Shot 2]): fully_preserved - keep every fixed object, the ground material, the light direction and the sky share.
 
 detailed_description:
-Live-action, cinematic, 35mm film grain, cold cyan-grey grade, flat overcast light. 目标视频为实拍电影质感，按 1970 年代苏联电影厂历史片的拍法：35mm 胶片颗粒，阴影偏青、中间调灰绿的冷青灰影调，低饱和、轻微褪色，阴天散射柔光。
-[Shot 1] 固定机位远景，自广场西南角沿主轴向东取景。踩白的穷土上浮着一层薄尘，风一过便成片推过去；小铺撑起的护窗板投下短而软的影，两处酒店门洞呈近黑的色块。
-[Shot 2] At 00:05.000, 切至低角度中景，镜头向右横移，幅度小、速度慢。<Subject 1> 自画面右缘走入，深绿大衣下摆随步幅摆动，铜扣只吃住一条极窄的高光；<Subject 2> 落后半步，端着柳条箩，醋栗与箩沿齐平以下。他用平直、尽责的中音说（S1）：<d>[Chinese] 好像出乱子了，官长！……</d> 他读完这句把嘴闭紧，肩线仍朝着院门方向。镜头保持到本片 11.00 秒处结束。
+Live-action, cinematic, 35mm film grain, cold cyan-grey grade, flat overcast light. Shot in the manner of a 1970s Soviet studio historical film: fine film grain, shadows pushed cyan, mid-tones grey-green, low saturation, slight fade, soft diffuse daylight.
+Environment for this segment: the open market square under hard midday sun, beneath it trodden pale dust carrying a thin layer of floating dust; along the north side shuttered stalls whose boards cast short soft shadows, two tavern doorways reading as near-black blocks. Camera plates used in this segment: E01 (the camera at the south-west corner looking east along the main axis). Fixtures do not move between shots; only the camera height and framing change.
+[Shot 1] Static wide shot from the south-west corner along the main axis: the square empty in the foreground, dust drifting across it in sheets; from frame right <Subject 1> walks in, the dark greatcoat hem swinging with his stride, one narrow highlight catching the brass buttons. Plate for this shot: <Subject 3> (E01 plate) - camera at the south-west corner facing east; left of frame the shuttered stalls, right of frame the two dark doorways, mid-ground the rutted dust, with short hard shadows falling north.
+[Shot 2] At 00:05.000, the shot cuts to a low-angle medium shot, the camera trucks right with small amplitude at slow speed: <Subject 2> (the policeman) enters from frame right half a step behind, carrying the wicker basket with the gooseberries sitting below the rim. He says in a flat, dutiful mid-range male voice (S1): <d>[Chinese] 好像出乱子了，官长！……</d> He closes his mouth at the end of the line and keeps his shoulder line turned toward the yard gate. Plate for this shot: <Subject 3> (E01 plate) - camera at the south-west corner facing east; left of frame the stalls and the west end of the square, right of frame the yard gate and its posts, the ground dust pressed into wheel tracks underfoot, the light still falling from the south with short shadows.
+The shot holds through to the end of the video at 11.00 seconds.
 
 overall_soundscape: A dry hot wind pushes low across the empty square and the shutters rattle loosely on their iron hooks, with a rooster crowing far off. Boots sink into loose dust and a wicker basket creaks faintly under its weight.
 
 non_diegetic_music: N/A. No score, no music, and no musical instrument is audible anywhere in the video.
 ```
 
-**中文正文里必须保留的英文记号**（写成中文会校验失败）：
+**两条轨里都必须保留的英文记号**（写成中文化即校验失败）：
 
 | 记号 | 正确 | 错误 |
 |---|---|---|
-| 切点 | `At 00:05.000, 切至……` | `在 00:05.000 处切至……` |
-| 保留度 | `<Subject 1> (appears in [Shot 1], [Shot 3]): fully_preserved - ……` | `（出现于 [Shot 1]）：完全保留 - ……` |
-| 末镜收束 | `镜头保持到本片 11.00 秒处结束。` | `镜头一直持续到结尾。` |
-| 画外 | `（画外，S1）说：` | 直接写"旁白" |
+| 切点 | `At 00:05.000, the shot cuts to…` / `At 00:05.000, 切至……` | `在 00:05.000 处切至……` |
+| 保留度 | `<Subject 1> (appears in [Shot 1], [Shot 3]): fully_preserved - …` | `（出现于 [Shot 1]）：完全保留 - …` |
+| 末镜收束 | `The shot holds through to the end of the video at 11.00 seconds.` / `镜头保持到本片 11.00 秒处结束。` | `镜头一直持续到结尾。` |
+| 画外 | `says in an off-screen voiceover` / `（画外，S1）说：` | 只写 "voiceover" / "旁白" |
 
 ## 0.5 保留度标记怎么选（别一律 fully_preserved）
 
 官方给视觉四档、音频四档，各有各的意思，**不是同义词**：
 
-| 标记 | 什么时候用 | 本项目例子 |
+| 标记 | 什么时候用 | 常见例子 |
 |---|---|---|
 | `fully_preserved` | 整个资产都要照原样保留（人物全套形貌、场景全部固定物） | 父亲在近景里，衣领、表链、眼袋都要在 |
 | `partially_preserved` | **只需要其中一部分**（该镜只见手、只露背影、群像里只要一个人） | S30 该镜只见搭在栏杆上的一只手 |
@@ -109,7 +113,8 @@ detailed_description:
 [Shot 1] <构图、主体、环境、动作、运镜、声音；标签首次出现处插入>
 [Shot 2] At 00:03.500, <新信息>
 
-overall_soundscape: <1–4 句英文：只写环境声、物理动作声、非语言人声>
+overall_soundscape: <1–4 句英文，分三层写：底噪（一直在的）＋前景（本段的动作声）＋事件（突发的）；只写环境声、物理动作声、非语言人声>
+                     <可选末句：Silence: 哪一刻、剩什么声、持续多久>
 
 non_diegetic_music: <1–3 句英文；无配乐写 `N/A`>
 ```
@@ -127,11 +132,33 @@ non_diegetic_music: <1–3 句英文；无配乐写 `N/A`>
 - 人：写**他在做的小事**——呼吸、眨眼、重心微沉，不写"他不动"；
 - 摄影机：只写一句 `static, on a tripod`，**多写反而会把剪点带漂**。
 
-**② 台词跨切点用 `<scenetrans>`。** 同一句台词被剪点切开时，在**两段连接处**都写 `<scenetrans>`，并用一句说明声音跨切点连续（`continues seamlessly across the cut` / `carries over from the previous shot`）。句尾被片长截断用 `<cutoff>`。**注意**：本项目每句台词都收在单镜内，所以全片为零——这是正常的，不要为了"用上标记"硬拆句子。
+**② 台词跨切点用 `<scenetrans>`。** 同一句台词被剪点切开时，在**两段连接处**都写 `<scenetrans>`，并用一句说明声音跨切点连续（`continues seamlessly across the cut` / `carries over from the previous shot`）。句尾被片长截断用 `<cutoff>`。**注意**：本流程原则上每句台词收在单镜内，所以通常为零——这是正常的，不要为了"用上标记"硬拆句子。
+
+**③ 听不清的音节用 `[unclear]`**，不要猜写、不要改写。只用于参考音频里确实含混的片段；本流程若不是"音频复用/参考"任务（纯文生或纯图生），一般用不到这条。
 
 **④ 旁白的声源词必须带身份。** `the voiceover` / `画外音` 单独出现时，模型只收到"有个声音"，性别年龄全靠猜。改法见第 0.0 节第 5 条。**内心独白同样要写**（`the same adolescent male voice, lighter and closer`），否则独白会被配成另一个人的声音——这是最刺眼的一种穿帮，因为观众会以为换了叙述者。
 
-**③ 听不清的音节用 `[unclear]`**，不要猜写、不要改写。只用于参考音频里确实含混的片段。
+## 1.6 声音：三层 + 一个静场点
+
+`soundscape` 最常见的写法是"一句有海浪声"——这等于把声音设计交给了模型。至少要分三层：
+
+| 层 | 写什么 | 例 |
+|---|---|---|
+| 底噪 | 一直在、可以被忽略的 | 海、引擎、风、灯芯的呼呼声 |
+| 前景 | 本段动作产生的声音 | 拆线刀刮布、铜子落在桌面、刀磕壳 |
+| 事件 | 突发的、推动叙事的 | 门闩一响、壳落进海里、椅子拖动 |
+
+再加**一条静场点**（全片 3–5 个就够，多了变单调），写在 `overall_soundscape` 末尾：
+
+```text
+overall_soundscape: The stern wake hisses without a break. A pencil rolls half a turn on the chart, a coat shifts, and the wind presses at the funnel stays overhead. Silence: one and a half seconds of sea and engine only after the line, the father's breathing inaudible.
+```
+
+中文轨同构：「静场：船长说完那句话之后 1.5 秒只有海声与引擎。」
+
+**为什么值得写**：沉默是最便宜也最有效的表演。判决说完之后那 1.5 秒的空，比任何配乐都重；而模型默认会一直铺满声音——你不写，它就不会停。
+
+**判定**：整段只有"环境声"三个字的，视为没做声音设计；静场句必须写清**哪一刻 / 剩什么 / 多久**，只写"安静一下"不算。
 
 ## 2. 镜头与切点
 
@@ -154,7 +181,7 @@ The camera holds a static shot as ...
 
 **禁用**：甩镜、剧烈震动、急速变焦、全速环绕——H3 会把它们理解成画面崩坏。
 
-## 4. 忌正对镜头（本项目硬规则）
+## 4. 机位口径（按片型分两套）
 
 `detailed_description` 里每个说话镜头必须给出取景关系，例如：
 
@@ -163,14 +190,23 @@ A medium-close shot frames <Subject 1> from his right rear three-quarters,
 so that his profile stands at roughly thirty-five degrees to the lens.
 ```
 
-四类安全机位：
+**叙事片（cinematic）** 四类安全机位，全部要求视线偏轴 ≥20°：
 
 1. **越肩**：前景背身占画面 1/4–1/3，被摄者侧脸
 2. **侧 90°**：双人侧面同框，适合对峙与问答
 3. **侧 45°**：前侧方，人物视线偏轴
 4. **侧背**：自后侧方取景，只露侧脸轮廓
 
-需要在正面取景时，改拍**手部、道具、脚下、背影**，不拍脸。
+需要正面信息时改拍**手部、道具、脚下、背影**，不给正脸。
+
+**竖屏短剧（short）** 放宽正面机位——竖屏的观众要看脸，全片侧脸会让表演失效：
+
+1. 允许**正面近景、正面特写**（脸占画面高 ≥1/3），但**视线必须偏离镜头 ≥10°**，眼焦落在对手或画外某点
+2. 允许"正面 + 轻微仰俯"表达强弱，不允许镜头轴线垂直于脸（那会变成证件照）
+3. 禁止的只有一件事：**看镜头**（`looks into the lens` / `直视镜头` / 对镜头说话）
+4. 若一集里连续多镜都是正面近景，插一个越肩或插入镜换气
+
+`check_prompts.py --profile short` 只扫"看镜头"措辞；`--profile cinematic` 连同正面特写一起扫。
 
 ## 5. 台词
 
@@ -224,19 +260,32 @@ non_diegetic_music: N/A. No score, no music, and no musical instrument is audibl
 
 **自检**：`detailed_description` 里若出现 `<Picture N>`，它前面必须有"首帧/关键帧/尾帧/构图锚"之类的锚点语义，否则就是漏改的复述——`check_prompts.py` 会对这种情况报 WARN。
 
-## 8. 英文版写法（可选，用户要求英文时用）
+## 8. 中文对照轨写法（`prompts_cn/`）
 
-默认交付中文版（见第 0 节）。若用户明确要英文正文，按官方指南写，注意：
+提示词正本是英文（第 0 节），中文轨是同一份数据的逐句译文，供人校对，不是简化版。写法：
 
-- 英文正文按官方 `ref-en.txt` 的措辞写，`[Shot N] At MM:SS.mmm, the shot cuts to ...`
-- 末镜写 `The shot holds through to the end of the video at X.00 seconds.`
-- 环境声末尾同样保留反配乐句
+- 字段名、标签、保留度取值、时间码记号**原样保留英文**；其余叙述翻成中文，信息量与英文轨逐项对齐（同一镜、同一动作、同一画左画右、同一光位）
+- 台词保持原文：`<d>[Chinese] …</d>` 不动，只翻镜头描述
+- 末镜写 `镜头保持到本片 X.00 秒处结束。`；切点写 `At 00:05.000, 切至……`（时间码不能写成"在 5 秒处"）
+- 旁白句先标归属与声线：`少年叙述者的画外音（S3）：……`
 
-注意：官方自带的 `h3_prompt.py` 按 ASCII 词数统计，中文正文必然报 `W-DD-SHORT`，属误报；本技能自带的 `check_prompts.py` 不做词数检查，中英文都能过。
+```text
+subject_definitions:
+<Subject 1> 是警官奥丘美洛夫，见 A01_奥丘美洛夫_四视图.png <Picture 1>：四十五岁上下，体格壮实，深色短发两侧压平，浓眉，上唇蓄短髭；深绿呢料双排六扣长大衣，立领，胸前带扣挡风片，军阶肩章；带帽檐制帽，黄铜椭圆帽徽；黑色长筒皮靴。
+...
+detailed_description:
+实拍电影质感，35mm 胶片颗粒，冷青灰影调，阴天散射柔光。
+本段环境：正午硬光下的市集广场，脚下踩实的浮土带一层薄尘；北侧成排护窗板小铺投下短而软的影，两处酒店门洞呈近黑色块。本段所用机位板：E01（机位在广场西南角、沿主轴朝东）。段内固定物不动，只改机位高度与景别。
+[Shot 1] 固定机位远景，自广场西南角沿主轴向东取景……
+[Shot 2] At 00:05.000, 切至低角度中景，镜头向右横移，幅度小、速度慢……
+```
 
-## 9. 时长口径
+注意：官方自带的 `h3_prompt.py` 按 ASCII 词数统计，中文轨必然报 `W-DD-SHORT`，属误报；本技能自带的 `check_prompts.py` 不做纯词数检查，但会比对两轨的镜数、说话人编号、台词正文与声线属性——**中文轨少了信息就算失败**（`--pair prompts_cn`）。
 
-- **官方指南标注单条 4–15 秒**；本项目按用户要求放宽到 **≤25 秒**
-- 超过 15 秒时先与用户确认平台实际限制；若平台只吃 15 秒，按 15 秒重新切分
+## 9. 时长口径（按片型）
+
+- **官方指南标注单条 4–15 秒**；需超过 15 秒时先与用户确认平台实际限制，平台只吃 15 秒就按 15 秒重切
+- **叙事片**：用户口径放宽到 **≤25 秒**，按剧情与对白自然断点切分，不追平均
+- **竖屏短剧**：单段 **8–15 秒**（钩子密度优先），超过 15 秒按句末或动作完成处拆段；插入/续接段用 `Sxxb`
 - 单条内镜头时长不固定，按台词量 + 表演需要分配（见 `04-duration-planning.md`）
 - 单条装不下时，旁白/对白可拆到独立补拍段后期拼接；两段必须复用同一人物/场景/道具板编号与锚点，人物外形、场景光位、道具状态、机位景别与声线连续一致，补拍段标注"接续段"并写明起幅匹配主段结束状态（见 `04-duration-planning.md` 第 3.1 节）
