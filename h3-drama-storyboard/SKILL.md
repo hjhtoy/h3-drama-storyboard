@@ -38,6 +38,13 @@ Turn a written work into **production-ready visual assets plus per-clip prompts 
 | 16 | **分场剧本必须落盘**：交付 `04_分场剧本.md`——13 场连续剧本，每场写场头（时空 / 在场 / 目标—冲突—状态变化）＋动作行＋逐字对白＋`〔Sxx〕` 段标；对白与提示词同源，不另写一份 | Phase 3；`04_分场剧本.md` | 与 `check_prompts.py --source` 的覆盖率互为校验；台词条数须与原文引号数对得上 |
 | 17 | **时间轴骨架必须落盘**：交付 `05_时间轴骨架.md`——段级与镜级两套表（起止时间码 / 时长 / 台词字数与留白 / 25 秒上限余量 / 段间交接），数值与提示词 `At MM:SS.mmm`、文件名秒数同源 | Phase 3–4；`05_时间轴骨架.md` | 与 `prompts/Sxx_…_NNs.txt` 收束句逐段比对；总时长＝各段之和 |
 | 18 | **生图提示词必须落盘**：每张 A/E/P 出图时把**发给模型的原文**逐字写入 `01C_资产生图提示词.md`（编号／落盘文件名／尺寸／参考图与 input_fidelity／完整提示词／废弃重出原因），与 `assets/` 一一对应；换版不覆盖旧提示词，成品图移入 `_备选/`。**用了参考图的条目另写三段**：参考图落盘文件＋`input_fidelity`、**参考图作用**（锁死哪些固定物/形制）、**本条只改**（机位搬到哪、朝哪看）、**本条不采信参考图**（哪些元素不许照搬进来——反打/贴墙机位必写，否则模型会把该留在摄影机背后的东西画进画面） | Phase 2 出图；`references/02` 第 5.5 节 | `check_assets.py` 对账 01C 与 assets/，并检查参考图三段说明 |
+| 19 | **正文写英文、另存中文对照**：`prompts/` 放英文正文（官方 `ref-en.txt` 明写 body in English），`prompts_cn/` 放同名同序的中文译文；两轨由同一份数据渲染，**台词在两轨都保持原文语言**，叙述部分一一对应；禁止只改一侧，禁止把中文轨写成信息量更少的简化版；**旁白/内心独白的声线属性（性别＋年龄＋音色＋语速）两轨都要写全**，英文禁止出现裸的 `the voiceover`（必须写成 `the boy narrator's voiceover` 或 `in a boy's voice, clear and light`） | Phase 4；`references/03` 第 0.0 节第 5 条、第 1.5 节 ④ | 两轨分别跑 `check_prompts.py`，必须同时通过；校验器查「有声源词却无声线属性」（ERROR）与「声源词不带身份」（WARN）；`--pair` 逐文件比对两轨（镜数/编号/台词正文/声线），差异即 ERROR |
+| 20 | **三处措辞禁令**：① 不写否定式静态（"什么都不动"会外溢到整镜，改写成正面状态或人物的小动作）；② 同一句台词跨剪点用 `<scenetrans>` 并在两段连接处说明声音连续，片尾截断用 `<cutoff>`；③ 听不清的音节写 `[unclear]` 不猜写 | Phase 4；`references/03` 第 1.5 节 | `check_prompts.py` 扫否定式静态措辞 |
+| 21 | **考据必须分级**：`01B_考据笔记.md` 每条设定标 `[史料]`（有出处）/`[推断]`（推导）/`[用户定]`（为可执行而拍板），并单列**缺口表**（必须定但查不到的项目＋我们的选择＋影响面）。动 `[用户定]` 只重出对应人物板；动 `[推断]` 要连带改基准、对应板与所有引用该板的提示词；`[史料]` 不动 | Phase 1B；`references/01` 第 4.6 节 | 人工核对；缺口表缺项即视为未做完 |
+| 22 | **保留度必须分级**：`retention_analysis` 按实际需求选 `fully_preserved` / `partially_preserved` / `attribute_transfer` / `weak_reference`（音频另用 `fully_copy` / `partially_copy` / `reference` / `weak_reference`），**不得全片一律 fully_preserved**；判定口径：这一镜只画出该资产的局部，是否仍算交付合格——算则用 `partially_preserved` | Phase 4；`references/03` 第 0.5 节 | 人工核对；全片单一档位视为未分辨 |
+| 23 | **表演服从景别**：有指定表情节拍的镜头，脸至少占画面高 1/3（近景/中近景）；要守住体格与外型特征，该部位要够大；**远景/全景的群戏不写表情**，改写大肢体与站位；一镜表情节拍不超过 2–3 个，超出则拆成 2–3 秒短镜；大肢体动作可密（一镜 3 秒 8–9 拍可行），拆镜理由改成换角度 | Phase 2C/3；`references/07` 第 4.5 节 | `check_prompts.py` 检远景/全景里的眼部与眉口细节 |
+| 24 | **全片节奏曲线必须落盘**：每段标「张力 1–10（情节张力）／情节轨紧松／情感轨轻重／功能」，**双轨分开算**（否则「表面松、底下紧」的段落会被误判）；三项自检必须跑：峰值落在 55%–92%、同张力连续 ≥4 段且极差 ≤1 视为平且长、相邻段差 ≥4 视为硬拽；收尾张力须低于开场 | Phase 3/2C；`references/07` 第 6.4 节 | 可脚本化（本项目 `05` 第五节自动出表并自检） |
+| 25 | **每个角色一个视觉签名**：一「轮廓」（剪影级差异，全景/远景/背影用）＋一「动作」（可复用的固定小动作，近景用）；每镜至少给一个、只给一个；**固定措辞全片不改字**；签名不顶替表演 | Phase 2C/3；`references/07` 第 4.6 节、`references/01` 第 2 节 | 人工逐段核「只看轮廓认不认得出」 |
 
 ## Phases (do not skip or reorder)
 
@@ -235,7 +242,7 @@ Details: `references/04-duration-planning.md`.
 
 ### Phase 4 · H3 prompts (Ref2VA six sections) plus validation
 
-**正文一律写中文**，便于用户直接校对与修改。只有技术记号保留英文，因为它们必须是固定字面值：
+**正文写英文**（官方口径），另出 `prompts_cn/` 中文对照供校对；只有技术记号保留英文固定字面值，因为它们必须是固定字面值：
 
 
 | 保留英文的部分                           | 原因                                                                                                                           |
@@ -287,6 +294,9 @@ python3 scripts/check_prompts.py <prompt-dir> --rate 4.3 --require-full --strict
 
 # Reconcile 01C_资产生图提示词.md with assets/: every shipped image needs a prompt entry
 python3 scripts/check_assets.py <project-dir>
+
+# 双轨一致性：镜数 / 说话人编号 / 台词正文 / 声线属性，逐文件比对
+python3 scripts/check_prompts.py prompts --pair prompts_cn --require-full --require-scene
 ```
 
 `check_prompts.py` 同时认中文末镜收束句与英文 `holds through to the end`，两种正文都能校验；它比对原文每一条引号台词，**缺一句即报错**，这是"不删改原著"的唯一可靠保障。
@@ -299,6 +309,8 @@ python3 scripts/check_assets.py <project-dir>
 | 单镜台词超长 | 本镜 `<d>` 字数按语速算出的时长超过镜长 1.5 秒以上 | 加镜长，或把这句拆到下一镜 |
 | 电灯穿帮 | 出现"电灯/灯泡/白炽灯"且上文没有否定词 | 改成煤油灯并写明火焰形制，或注明年代依据 |
 | 场景板/画左画右 | 每镜必须点名本镜取景板，并写清画左画右 | 按机位族重写该镜场景句 |
+| 旁白声线 | 有旁白/内心独白却通篇无「性别＋年龄＋音色」→ ERROR；`the voiceover`/`画外音` 不带身份 → WARN | 每段声明一次 + 逐句带身份 |
+| 双轨一致性 | `--pair` 比另一条轨：镜数、说话人编号序列、台词正文、声线属性必须逐项相同 | 同源渲染；发现差异先查渲染规则，别手改 |
 
 `check_assets.py` 管另一半：`assets/` 里每张成品图（不含 `_备选/`）都要在 `01C_资产生图提示词.md` 有条目，条目里要有落盘文件名、尺寸、参考图、**非空提示词正文**；`01_资产清单.md` 提到的每个 `.png` 也要真实存在（废稿放 `_备选/` 视为正常）。它抓的就是"图出了、提示词没记"这种事后无法补救的漏。
 
@@ -330,7 +342,8 @@ python3 scripts/check_assets.py <project-dir>
 ├── 04_分场剧本.md          13 场连续剧本：场头（时空/在场/目标—冲突—状态）+ 动作行 + 逐字对白 + 〔Sxx〕段标
 ├── 05_时间轴骨架.md        段级与镜级起止时间码、时长、台词字数与留白、25 s 余量、段间交接
 ├── assets/                 A/E/P named images
-├── prompts/                S01_标题_11s.txt … Sxx_标题_17s.txt，一段一个文件（中文正文），文件名必须带本段时长秒数
+├── prompts/                S01_标题_11s.txt … Sxx_标题_17s.txt，一段一个文件，**英文正文**（官方要求 body in English），文件名必须带本段时长秒数
+├── prompts_cn/             同名同序的中文对照轨，供人校对；与 prompts/ 同源渲染，禁止只改一侧
 ├── _build/                 （可选，推荐）镜头数据 + 渲染脚本，03/04/05/prompts 由它一次生成
 └── 原文_校对.txt            （可选）按段落归一、引号完整的原文，供 --source 逐句比对
 ```

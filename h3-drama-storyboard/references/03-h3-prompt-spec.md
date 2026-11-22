@@ -4,6 +4,44 @@
 
 **默认输出中文正文**。字段名、标签、保留度取值、时间码记号保留英文（它们必须是固定字面值），其余全部中文，便于用户直接校对。英文版写法见第 8 节。
 
+## 0.0 双轨交付：英文正文 + 中文对照
+
+**官方 `ref-en.txt` 两处明写 `Write the body in English`（第 5、217 行）。** 所以正文按官方写英文，同时保留中文对照供人校对——两条轨分开落盘，不混在一个文件里：
+
+```
+<project>/
+├── prompts/      英文正文（投喂 H3 用；字段名、标签、保留度、时间码仍为固定英文记号）
+└── prompts_cn/   中文对照（同一份数据的译文，逐字对齐，供人校对与改稿）
+```
+
+规矩：
+
+1. **两份必须同源渲染**，文件名完全相同（`S14_怎么怎么像于勒_20s.txt`），改数据两侧一起变；**禁止只改一侧**。
+2. **台词在两侧都保持原文语言**：`<d>[Chinese] …</d>` 里的字不动，英文轨只翻译叙述部分。
+3. **中文轨不是"简化版"**：它是英文轨的对照译文，信息量必须一致（同一镜同一动作、同一光位、同一画左画右）。缺信息就等于两份真相。
+4. 交付时以 `prompts/` 为正本，`prompts_cn/` 随附；两者都不进 `assets/`。
+5. **声线属性两轨都要写全，且英文不得出现裸的声源词。** 这是双轨最容易失守的一条：中文写「少年叙述者的画外音（S3）」，语义里自带性别与年龄；英文若压成 `The voiceover says: …`，**性别和年龄就全丢了**，模型会给任意声音，跨段还可能换人。英文必须写成 `the boy narrator's voiceover says` 或 `the voiceover says, in a boy's voice, clear and light`。
+
+**声线属性四件套**（缺一不可）：**性别 ＋ 年龄 ＋ 音色 ＋ 语速**。项目里最省事的做法是**每段声明一次、逐句只带身份**：
+
+```text
+（一段一次，放在环境句后）
+Narration in this segment is the boy narrator's: Joseph, fifteen years old, a clear and slightly thin
+adolescent male voice, unhurried, each sentence ending short. He is not on screen in this segment.
+The inner monologue uses the same adolescent male voice, lighter and closer, with a little breath in it.
+
+（逐句）
+The boy narrator's voiceover says: (S3) <d>[Chinese] …</d>
+```
+
+中文轨同构：`本段旁白出自十五岁的若瑟夫（叙述者本人）：少年声、清亮偏细、语速偏慢、每句句末略收；他不出现在画面里。`
+
+**为什么不能只在"人物定义"里写一次**：`<Subject N>` 定义的是**画面形象**，不是**声音**。一个从不出镜的叙述者根本没有 Subject 可依附，声音只能靠正文写。反过来说，只要旁白是画外音，它就必须在正文里自带身份——这是"看不见的说话人"唯一的挂号方式。
+
+
+
+**为什么不再默认中文正文**：中文字面能过我们自己的校验器，但官方校验脚本按 ASCII 词数统计，中文正文必然报 `W-DD-SHORT`（误报），且模型对英文结构词的跟随更稳。代价是人工校对要靠对照轨。
+
 ## 0. 中文正文模板（照这个填）
 
 ```text
@@ -37,6 +75,21 @@ non_diegetic_music: N/A. No score, no music, and no musical instrument is audibl
 | 末镜收束 | `镜头保持到本片 11.00 秒处结束。` | `镜头一直持续到结尾。` |
 | 画外 | `（画外，S1）说：` | 直接写"旁白" |
 
+## 0.5 保留度标记怎么选（别一律 fully_preserved）
+
+官方给视觉四档、音频四档，各有各的意思，**不是同义词**：
+
+| 标记 | 什么时候用 | 本项目例子 |
+|---|---|---|
+| `fully_preserved` | 整个资产都要照原样保留（人物全套形貌、场景全部固定物） | 父亲在近景里，衣领、表链、眼袋都要在 |
+| `partially_preserved` | **只需要其中一部分**（该镜只见手、只露背影、群像里只要一个人） | S30 该镜只见搭在栏杆上的一只手 |
+| `attribute_transfer` | 只要它的**属性**（配色、材质、风格），不要它的内容 | 只借参考图的调色与颗粒，不借构图 |
+| `weak_reference` | 只是松散的灵感来源 | 气氛参考 |
+
+**判定口径**：问一句"这一镜如果只画出了它的三分之一，算不算交付合格"。算 → 用 `partially_preserved`；不算 → `fully_preserved`。全片清一色 `fully_preserved` 通常说明没认真分辨，模型也就收不到"这张只要局部"的信号。
+
+音频四档（`fully_copy` / `partially_copy` / `reference` / `weak_reference`）同此逻辑：**复制**与**参考**不能混为一谈。
+
 ## 1. 六段式（顺序固定，字段名英文不可译）
 
 ```
@@ -65,6 +118,20 @@ non_diegetic_music: <1–3 句英文；无配乐写 `N/A`>
 
 **保留度标记**（视觉）：`fully_preserved` / `partially_preserved` / `attribute_transfer` / `weak_reference`
 **保留度标记**（音频）：`fully_copy` / `partially_copy` / `reference` / `weak_reference`
+
+## 1.5 三件容易写错的措辞
+
+**① 不写否定式静态。** H3 没有否定通道，"什么都不动""一动不动"这类句子会外溢到整镜，该动的地方也不动（有实测对照：同一镜只改这一句，表情节拍全部消失）。改法：
+
+- 物件：写**正面状态**——"笔与桌面的距离从第一格到最后一格都一样"，不写"笔不要动"；
+- 人：写**他在做的小事**——呼吸、眨眼、重心微沉，不写"他不动"；
+- 摄影机：只写一句 `static, on a tripod`，**多写反而会把剪点带漂**。
+
+**② 台词跨切点用 `<scenetrans>`。** 同一句台词被剪点切开时，在**两段连接处**都写 `<scenetrans>`，并用一句说明声音跨切点连续（`continues seamlessly across the cut` / `carries over from the previous shot`）。句尾被片长截断用 `<cutoff>`。**注意**：本项目每句台词都收在单镜内，所以全片为零——这是正常的，不要为了"用上标记"硬拆句子。
+
+**④ 旁白的声源词必须带身份。** `the voiceover` / `画外音` 单独出现时，模型只收到"有个声音"，性别年龄全靠猜。改法见第 0.0 节第 5 条。**内心独白同样要写**（`the same adolescent male voice, lighter and closer`），否则独白会被配成另一个人的声音——这是最刺眼的一种穿帮，因为观众会以为换了叙述者。
+
+**③ 听不清的音节用 `[unclear]`**，不要猜写、不要改写。只用于参考音频里确实含混的片段。
 
 ## 2. 镜头与切点
 

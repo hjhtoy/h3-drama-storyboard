@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""检查 H3 Ref2VA 提示词目录：结构 / 时间轴 / 台词覆盖 / 反配乐 / 忌正对镜头 / 场景段落 / 逐镜取景板 / 时代穿帮（电灯） / 说话人编号 / 单镜台词超长。
+"""检查 H3 Ref2VA 提示词目录：结构 / 时间轴 / 台词覆盖 / 反配乐 / 忌正对镜头 / 场景段落 / 逐镜取景板 / 时代穿帮（电灯） / 说话人编号 / 单镜台词超长 / 否定式静态 / 保留度标记 / 旁白声线 / 双轨一致性（--pair）。
 
 用法:
     python3 check_prompts.py <提示词目录> [--source 原文.txt] [--max 25] [--strict]
@@ -150,11 +150,36 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
         for w in ON_AXIS:
             if w in dd.lower() or w in dd:
                 errs.append(f"出现忌讳机位措辞：{w}")
+        # 否定式静态：H3 没有否定通道，"什么都不动"会外溢到整镜（实测见 phileiny 对照）
+        NEG_STATIC = [r"什么都不(动|变)", r"谁都不动", r"一动不动", r"没有动", r"站着不动",
+                      r"nothing (?:about \w+ )?(?:moves|changes)", r"does not move at all",
+                      r"stays (?:completely )?still", r"no movement whatsoever"]
+        for pat in NEG_STATIC:
+            mm = re.search(pat, dd)
+            if mm:
+                warns.append(f"疑似否定式静态：「{mm.group(0)}」——H3 没有否定通道，这句会外溢到整镜。"
+                             f"改法：物件写正面状态（距离/接触不变），人写正在做的小事（呼吸、眨眼、重心微沉），"
+                             f"摄影机静止只写一句 static, on a tripod")
+                break
+
+        # 景别与表演不匹配：远景/全景里写微表情，模型没有像素可演（见 references/07 §4.5）
+        SIZE_WIDE = r"远景|大远景|全景|\bwide shot|\blong shot|\bfull shot|\bextreme long"
+        FACE = r"眼神|眼角|眼窝|眼睑|眼白|眼底|眉毛|眉梢|眉头|皱眉|嘴角|抿嘴|睫毛|瞳孔|eyelid|brow|pupil|eyelash|corner of (?:his|her|the) mouth|lip corner"
+        for m in re.finditer(r"\[Shot\s+(\d+)\]([^\[]*)", dd):
+            body = m.group(2)
+            if re.search(SIZE_WIDE, body, re.I) and re.search(FACE, body, re.I):
+                warns.append(f"[Shot {m.group(1)}] 远景/全景里写了眼部或眉口细节——该景别下模型没有像素可演，"
+                             f"十之八九会被抹平。改法：表情挪到近景（脸占画面高 ≥1/3），远景改写大肢体或站位")
+                break
+
         # 时代穿帮高发项：电气化。年代早于 1900s 的题材几乎不该出现电灯词汇；
         # 只有在写成否定式（"没有电灯""禁止电灯泡"）时才放行。
-        for mm in re.finditer(r"电灯泡|电灯|灯泡|白炽灯|日光灯|LED", dd):
-            ctx = dd[max(0, mm.start() - 10):mm.start()]
-            if not re.search(r"无|没有|禁止|不得|不许|不用|不含|非|尚无|未有|不用", ctx):
+        ELECTRIC = (r"电灯泡|电灯|灯泡|白炽灯|日光灯|\bLED\b|"
+                    r"electric (?:light|lighting|bulb|lamp)s?|light ?bulb|incandescent|fluorescent")
+        for mm in re.finditer(ELECTRIC, dd, re.I):
+            ctx = dd[max(0, mm.start() - 40):mm.start()]
+            if not re.search(r"无|没有|禁止|不得|不许|不用|不含|非|尚无|未有|"
+                             r"\bno\b|\bnot\b|without|never|none|absent|\bno\b", ctx, re.I):
                 warns.append(f"疑似电灯穿帮：「{mm.group(0)}」未加否定（《{name}》年代若早于电气化普及期，"
                              f"应改为煤油灯并写明火焰形制；确实需要电灯时请在本条注明年代依据）")
                 break
@@ -167,8 +192,31 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
         if not re.match(r"^\s*\[[^\]]+\]", inner):
             errs.append(f"<d> 缺 [Language]：{inner[:30]}")
 
+    # 旁白声线：裸的 "The voiceover"/"旁白" 不带身份，模型可以给任何性别年龄的声音。
+    # 规则：① 有声源词就要求本文件写明声线属性；② 声源词前须有“谁的”或其后 48 字内有声线词。
+    NARR_SRC = r"voiceover|inner monologue|narration|画外音|旁白|内心独白"
+    VOICE_ATTR = (r"(?:男|女|少年|少女|儿童|老年|中年|孩童)[^。；，]{0,4}(?:声|音色|嗓音)"
+                  r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,32}(?:voice|timbre)")
+    if re.search(NARR_SRC, dd, re.I):
+        if not re.search(VOICE_ATTR, dd, re.I):
+            errs.append("本段有旁白/内心独白，但通篇没写声线属性（性别＋年龄＋音色＋语速）——"
+                        "模型会给任意声音，跨段性别可能不一致。中英两轨都要写全")
+        # 只查真正的声源词：英文 bare voiceover、中文 画外音（旁白/叙述 常作抽象名词或比较对象，不在此列）
+        for mm in re.finditer(r"\b(?:[Tt]he voiceover)\b|画外音", dd):
+            head = dd[max(0, mm.start() - 18):mm.start()]
+            tail = dd[mm.end():mm.end() + 48]
+            if re.search(r"narrator's\s*$|boy's\s*$|girl's\s*$|少年的$|叙述者的$", head):
+                continue
+            if re.search(r"(?:boy|girl|male|female|adolescent|child)'?s? voice|young male voice|"
+                         r"少年声|男声|女声|嗓音|音色", tail, re.I):
+                continue
+            warns.append(f"旁白声源词「{mm.group(0)}」没带身份（谁的旁白／什么声音）——"
+                         f"英文请写 the boy narrator's voiceover / in a boy's voice, clear and light；"
+                         f"中文请写 少年叙述者的画外音（Sx）")
+            break
+
     # 说话人编号：必须按首次发声顺序 1..n，不跳号、不回头
-    spk = re.findall(r"（S(\d+)）", dd)
+    spk = re.findall(r"[（(]S(\d+)[）)]", dd)
     if spk:
         order = []
         for n in spk:
@@ -229,8 +277,9 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
     if not re.search(r"E\d\d_[^\s<]*\.png", text):
         msg = "缺场景资产引用（E 系列场景图必须写进 subject_definitions），成片背景会退回纯色影棚底"
         (errs if require_scene else warns).append(msg)
-    if "本段环境" not in sec.get("detailed_description", ""):
-        msg = "detailed_description 缺「本段环境」场景段落（地面材质/背景固定物/光位）"
+    _dd0 = sec.get("detailed_description", "")
+    if ("本段环境" not in _dd0) and ("Environment for this segment" not in _dd0):
+        msg = "detailed_description 缺场景段落（中文「本段环境」或英文「Environment for this segment」；须写地面材质/背景固定物/光位）"
         (errs if require_scene else warns).append(msg)
 
     # 每镜是否点名本镜取景板（口径 A：正文写 <Subject N>，不写文件名），
@@ -248,7 +297,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
         end = marks[k + 1].start() if k + 1 < len(marks) else len(dd_text)
         shot_bodies.append((int(mk.group(1)), dd_text[mk.end():end]))
     for num, body in shot_bodies:
-        m = re.search(r"本镜场景取\s*(?:<Subject\s+(\d+)>|(E\d\d_[^\s<（(]*?\.png))", body)
+        m = re.search(r"(?:本镜场景取|Plate for this shot:)\s*(?:<Subject\s+(\d+)>|(E\d\d_[^\s<（(]*?\.png))", body)
         if not m:
             msg = (f"[Shot {num}] 未点名本镜取景板（应写「本镜场景取 <Subject N>（Exx 板）：机位…；"
                    f"画面左…；画面右…；脚下…；光位…」）")
@@ -264,7 +313,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
                 (errs if require_scene else warns).append(
                     f"[Shot {num}] 点名的取景板 {plate} 未作为场景 Subject 定义在本段")
         # 画左画右是否写全
-        if not re.search(r"画面左", body):
+        if not (re.search(r"画面左", body) or re.search(r"left of frame", body)):
             (errs if require_scene else warns).append(
                 f"[Shot {num}] 场景句缺「画面左侧/右侧」取景关系，等于没写机位视角")
 
@@ -280,6 +329,52 @@ def check_file(path, max_dur, require_scene=False, rate=5.0):
     return name, errs, warns, sec, pngs
 
 
+def pair_check(dir_a, dir_b):
+    """双轨比对：同一份数据渲染的两条轨，关键信息必须逐项一致。
+    抓的是"一侧有、另一侧丢了"这类差异——数据没错、渲染或手改出错。"""
+    fa = {f for f in os.listdir(dir_a) if f.endswith(".txt") and re.search(r"S\d+", f)}
+    fb = {f for f in os.listdir(dir_b) if f.endswith(".txt") and re.search(r"S\d+", f)}
+    errs = []
+    for f in sorted(fa - fb):
+        errs.append(f"{f} 只存在于 {os.path.basename(dir_a)}/，另一轨缺失")
+    for f in sorted(fb - fa):
+        errs.append(f"{f} 只存在于 {os.path.basename(dir_b)}/，另一轨缺失")
+
+    def digest(path):
+        t = read(path)
+        dd = t.split("detailed_description:")[1] if "detailed_description:" in t else t
+        dd = dd.split("overall_soundscape:")[0]
+        spk = re.findall(r"[（(](S\d+)[）)]", dd)
+        shots = re.findall(r"\[Shot\s+\d+\]", dd)
+        dlg = re.findall(r"<d>[^<]*?\[[^\]]*\](.*?)</d>", dd, re.S)
+        clean = lambda x: re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", x)
+        voice = bool(re.search(
+            r"(?:男|女|少年|少女|老年|中年)[^。；，]{0,4}(?:声|音色|嗓音)"
+            r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,32}(?:voice|timbre)", dd, re.I))
+        return dict(spk=spk, shots=len(shots), dlg=[clean(d) for d in dlg], voice=voice)
+
+    for f in sorted(fa & fb):
+        A, B = digest(os.path.join(dir_a, f)), digest(os.path.join(dir_b, f))
+        if A["shots"] != B["shots"]:
+            errs.append(f"{f} 镜数不一致：{A['shots']} vs {B['shots']}")
+        if A["spk"] != B["spk"]:
+            errs.append(f"{f} 说话人编号序列不一致：{A['spk']} vs {B['spk']}"
+                        f"（同一句台词的声源在两轨必须指向同一个人）")
+        if len(A["dlg"]) != len(B["dlg"]):
+            errs.append(f"{f} 台词条数不一致：{len(A['dlg'])} vs {len(B['dlg'])}")
+        else:
+            for i, (da, db) in enumerate(zip(A["dlg"], B["dlg"]), 1):
+                if da != db:
+                    errs.append(f"{f} 第 {i} 条台词正文不一致（原文必须逐字照抄，两轨相同）："
+                                f"{da[:24]}… vs {db[:24]}…")
+        if A["voice"] != B["voice"]:
+            na, nb = os.path.basename(dir_a.rstrip("/")), os.path.basename(dir_b.rstrip("/"))
+            has, lost = (na, nb) if A["voice"] else (nb, na)
+            errs.append(f"{f} 声线属性只在 {has}/ 出现，{lost}/ 里缺失——"
+                        f"丢了性别/年龄/音色，模型会给任意声音")
+    return errs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
@@ -292,6 +387,8 @@ def main():
                     help="台词语速基准（字/秒），默认 5.0；沉郁表演可给 4.3，朗读信可给 5.4")
     ap.add_argument("--require-scene", action="store_true",
                     help="要求每段都挂场景资产（E 系列）并写明「本段环境」；默认仅告警")
+    ap.add_argument("--pair", default=None, metavar="DIR",
+                    help="双轨比对：与另一条轨（如 prompts_cn）逐文件比对镜数/说话人编号/台词正文/声线属性")
     ap.add_argument("--assets", default=None,
                     help="素材目录，默认提示词目录同级的 assets/；用于对账引用的 PNG 是否真实存在")
     a = ap.parse_args()
@@ -357,6 +454,18 @@ def main():
             else:
                 all_warn += len(miss)
                 print("        （阶段性缺口，未覆盖部分按告警计；加 --require-full 可升级为错误）")
+
+    if a.pair:
+        if not os.path.isdir(a.pair):
+            print("\n双轨比对失败：目录不存在", a.pair)
+            all_err += 1
+        else:
+            pe = pair_check(a.dir, a.pair)
+            print(f"\n双轨比对（{os.path.basename(a.dir)} ↔ {os.path.basename(a.pair)}）："
+                  + ("一致" if not pe else f"{len(pe)} 处不一致"))
+            for e in pe:
+                print("        ERROR", e)
+            all_err += len(pe)
 
     print(f"\n合计 error={all_err} warn={all_warn}")
     if all_err or (a.strict and all_warn):

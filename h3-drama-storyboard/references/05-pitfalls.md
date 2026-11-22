@@ -104,6 +104,22 @@
 
 **真危害不只是啰嗦**：`<Picture N>` 撒进每个镜头，等于逐镜宣称"这张图是这一镜的锚帧"，模型可能拿人物四视图或场景板当该镜起始画面；同时把真正需要注意的 `<Subject N>` 冲淡。`check_prompts.py` 会对"正文里的 `<Picture N>` 缺帧锚点语义"报 WARN。
 
+### 16.7 英文轨的旁白丢了性别（"The voiceover says"）
+
+**现象**：中文轨写「少年叙述者的画外音（S3）说」，英文轨压成 `The voiceover says: <d>…</d>`。中文一侧语义里自带"少年"，英文一侧只剩"有个声音"，模型会给任意性别年龄的嗓音；更糟的是每段独立生成，**不同段可能给不同的人**。
+
+**根因**：翻译时把"少年叙述者"当成了修饰语省掉——中文里"少年"是名词的一部分，省了读者也知道；英文里 `voiceover` 是个纯技术词，不带任何人物属性。而且**人物定义救不了它**：`<Subject N>` 定义的是画面形象，画外叙述者从不出镜，根本没有 Subject 可依附。
+
+**修法**：
+1. 每段（不是每句）在环境句后声明一次完整声线：`Narration in this segment is the boy narrator's: Joseph, fifteen years old, a clear and slightly thin adolescent male voice, unhurried, each sentence ending short.`
+2. 逐句只带身份：`the boy narrator's voiceover says` / `the voiceover says, in a boy's voice, clear and light`
+3. 内心独白另写：`the same adolescent male voice, lighter and closer`——不写就会被配成另一个人的声音，观众会以为换了叙述者。
+4. 两轨必须**同构**：中文也补一行 `本段旁白出自十五岁的若瑟夫（叙述者本人）：少年声、清亮偏细、语速偏慢…`，否则对照校对时看不出英文少了什么。
+
+**机器检查**：`check_prompts.py` 已有两条——有旁白/内心独白却通篇无「性别＋年龄＋音色」→ **ERROR**；`the voiceover` / `画外音` 前后没有"谁的"或声线词 → **WARN**。`selftest.py` 有两例钉住它。
+
+**这条是实测踩出来的**：本项目 21 个有旁白的段里，英文轨 42 处声源词只有 9 处写了声线，其余全是裸的 `The voiceover`——而中文轨 34 处全部写了"少年叙述者"。**同一份数据、两条轨，一侧对一侧错**，说明问题不在数据而在渲染规则。
+
 ### 16.6 加了标签顺手改了别的字
 
 **现象**：只要求插图号，结果句子被顺手润色或合并。
