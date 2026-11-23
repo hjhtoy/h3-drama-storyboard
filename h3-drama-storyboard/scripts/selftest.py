@@ -233,6 +233,53 @@ def run_lens_case(c, workdir):
     return True, "", out
 
 
+NARR_SCENE = """（旁白·N1）几天后掌柜说我干不了，幸亏荐头的情面大，辞退不得，便改为专管温酒。
+"""
+
+
+def _narr_prompt(clause):
+    """把 BASE 的对白镜改成「动作行 + 单行台词行（人称+编号+<d>）」的官方形态。"""
+    t = BASE.replace(
+        "<Subject 1> (the father) lifts his eyes and says, <d>[Chinese] 交了。</d>",
+        "<Subject 1> (the father) flicks a hand; the boy steps back behind the bucket.\n"
+        + clause + " <d>[Chinese] 几天后掌柜说我干不了，幸亏荐头的情面大，辞退不得，便改为专管温酒。</d>")
+    return t
+
+
+NARR_CASES = [
+    dict(name="台词行缺 (Sx) 要报错",
+         clause="He says it.",
+         expect="缺说话人编号", kind="error"),
+    dict(name="旁白写成人名要报错",
+         clause="The keeper says, in a thick low-pitched male voice, fifty-two years old, quick delivery, (S1)",
+         expect="没写「An off-screen voiceover", kind="error"),
+    dict(name="官方旁白写法放行",
+         clause="An off-screen voiceover says, in the adult male narrator's voice, about thirty years old, low-mid and restrained, 4.3 characters per second, (S1)",
+         expect="合计 error=0", kind="any"),
+]
+
+
+def run_narr_case(c, workdir):
+    d = os.path.join(workdir, "nn_" + _slug(c["name"]))
+    os.makedirs(os.path.join(d, "prompts"), exist_ok=True)
+    with open(os.path.join(d, "prompts", "S01_测试_8s.txt"), "w", encoding="utf-8") as f:
+        f.write(_narr_prompt(c["clause"]))
+    scene = os.path.join(d, "00S_场景稿.md")
+    with open(scene, "w", encoding="utf-8") as f:
+        f.write(NARR_SCENE)
+    r = subprocess.run([sys.executable, CHECKER, os.path.join(d, "prompts"),
+                        "--screenplay", scene], capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    if c["kind"] in ("error", "warn"):
+        tag = c["kind"].upper()
+        if not any(tag in ln for ln in out.split("\n") if c["expect"] in ln):
+            return False, "没报出 %s：%s" % (tag, c["expect"]), out
+        return True, "", out
+    if c["expect"] not in out:
+        return False, "未出现预期信息：%s" % c["expect"], out
+    return True, "", out
+
+
 SCENE_CASES = [
     dict(name="场景稿台词全覆盖", scene="## 场 1｜起居室｜内景·夜｜父亲\n\n父亲：交了。\n",
          expect="覆盖率 100.0%", rc=0, full=False),
@@ -740,6 +787,10 @@ def main():
 
         for c in SCENE_CASES:
             ok, why, out = run_scene_case(c, work)
+            say(c["name"], ok, why, out)
+
+        for c in NARR_CASES:
+            ok, why, out = run_narr_case(c, work)
             say(c["name"], ok, why, out)
 
         for c in INIT_CASES:

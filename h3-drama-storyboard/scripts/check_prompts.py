@@ -133,6 +133,28 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
             errs.append("缺 [Shot 1]")
         elif not dd[:first.start()].strip():
             errs.append("[Shot 1] 之前缺风格句")
+        if NARR_TEXTS:
+            NARR_SRC2 = r"voiceover|narration|画外音|旁白|内心独白"
+            VOICE_ATTR2 = (r"(?:男|女|少年|少女|儿童|老年|中年|孩童)[^。；，]{0,4}(?:声|音色|嗓音)"
+                           r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,80}(?:voice|timbre|vocal)")
+            SAY_VERB = (r"\b(?:says|speaks|voiceover|narration|whispers|mutters|answers|replies|shouts|"
+                        r"calls|adds)\b|画外音|旁白|开口|说道|说：|问：|答：")
+            for bm in re.finditer(r"(?m)^([^\n]{0,400}?)<d>(.*?)</d>", dd):
+                pre, body = bm.group(1), bm.group(2)
+                if not re.search(r"[（(]S\d+[）)]", pre):
+                    errs.append("台词行自身缺说话人编号（Sx）：`… says, (Sx) <d>…</d>` 必须写在同一行；"
+                                "编号写在上一条动作行、台词另起一行时，模型会把它配给上一行的在场角色")
+                    continue
+                if not re.search(SAY_VERB, pre, re.I):
+                    errs.append("台词行缺说话动作（says / voiceover / 旁白 / 开口）——只有编号没有人称动词，"
+                                "模型分不清这是谁在念")
+                if any(t and t in body for t in NARR_TEXTS):
+                    if not re.search(NARR_SRC2, pre, re.I):
+                        errs.append("这句在场景稿里是旁白，但台词行没写「An off-screen voiceover says / 画外音」——"
+                                    "会被配成上一个动作角色的声音")
+                    elif not (re.search(VOICE_ATTR2, pre, re.I)
+                              and re.search(r"字/秒|characters per second", pre, re.I)):
+                        errs.append("旁白台词行没写全声线（性别＋年龄＋音色＋语速）")
         shots = [(int(m.group(1)), m.group(2))
                  for m in re.finditer(r"\[Shot\s+(\d+)\]([^\[]*)", dd)]
         if shots and shots[0][0] != 1:
@@ -213,7 +235,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
     # 规则：① 有声源词就要求本文件写明声线属性；② 声源词前须有“谁的”或其后 48 字内有声线词。
     NARR_SRC = r"voiceover|inner monologue|narration|画外音|旁白|内心独白"
     VOICE_ATTR = (r"(?:男|女|少年|少女|儿童|老年|中年|孩童)[^。；，]{0,4}(?:声|音色|嗓音)"
-                  r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,32}(?:voice|timbre)")
+                  r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,80}(?:voice|timbre|vocal)")
     if re.search(NARR_SRC, dd, re.I):
         if not re.search(VOICE_ATTR, dd, re.I):
             errs.append("本段有旁白/内心独白，但通篇没写声线属性（性别＋年龄＋音色＋语速）——"
@@ -367,7 +389,7 @@ def pair_check(dir_a, dir_b):
         clean = lambda x: re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", x)
         voice = bool(re.search(
             r"(?:男|女|少年|少女|老年|中年)[^。；，]{0,4}(?:声|音色|嗓音)"
-            r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,32}(?:voice|timbre)", dd, re.I))
+            r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,80}(?:voice|timbre|vocal)", dd, re.I))
         return dict(spk=spk, shots=len(shots), dlg=[clean(d) for d in dlg], voice=voice)
 
     for f in sorted(fa & fb):
@@ -393,6 +415,14 @@ def pair_check(dir_a, dir_b):
 
 
 SCENE_STOP_LABELS = {"功能", "冲突", "入场", "出场", "预估", "时长", "说明", "在场", "场头", "状态", "地点"}
+
+
+NARR_TEXTS = ()
+
+
+def raw_lines_of(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read().split("\n")
 
 
 def parse_screenplay(path):
@@ -478,6 +508,13 @@ def main():
     ap.add_argument("--profile", choices=["cinematic", "short"], default="cinematic",
                     help="片型：cinematic=叙事片（默认，禁怼脸/直视）/ short=竖屏短剧（只禁看镜头）")
     a = ap.parse_args()
+    global NARR_TEXTS
+    if a.screenplay and os.path.isfile(a.screenplay):
+        NARR_TEXTS = tuple(
+            m.group(1).strip()
+            for m in (re.match(r"^（(?:旁白|转旁白)[^）]*）(.*)$", ln.strip())
+                      for ln in raw_lines_of(a.screenplay))
+            if m and m.group(1).strip())
 
     if not os.path.isdir(a.dir):
         print("目录不存在:", a.dir)
@@ -588,6 +625,11 @@ def main():
         except OSError as e:
             print("场景稿读取失败:", e)
             return 2
+        NARR_TEXTS = tuple(
+            m.group(1).strip()
+            for m in (re.match(r"^（(?:旁白|转旁白)[^）]*）(.*)$", ln.strip())
+                      for ln in raw_lines_of(a.screenplay))
+            if m and m.group(1).strip())
         extra = f" ｜ 拆句 {splits} 处 ｜ 新增 {added} 条（不计入） ｜ 旁白 {narr} 条"
         raw_scene = read(a.screenplay)
         if suspects:

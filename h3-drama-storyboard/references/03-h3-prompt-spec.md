@@ -22,7 +22,7 @@
 4. 交付时以 `prompts/` 为正本，`prompts_cn/` 随附；两者都不进 `assets/`。
 5. **声线属性两轨都要写全，且英文不得出现裸的声源词。** 这是双轨最容易失守的一条：中文写「少年叙述者的画外音（S3）」，语义里自带性别与年龄；英文若压成 `The voiceover says: …`，**性别和年龄就全丢了**，模型会给任意声音，跨段还可能换人。英文必须写成 `the boy narrator's voiceover says` 或 `the voiceover says, in a boy's voice, clear and light`。
 
-**声线属性四件套**（缺一不可）：**性别 ＋ 年龄 ＋ 音色 ＋ 语速**。项目里最省事的做法是**每段声明一次、逐句只带身份**：
+**声线属性四件套**（缺一不可）：**性别 ＋ 年龄 ＋ 音色 ＋ 语速**。写法是**每段一次总声明 ＋ 每句台词前一短句自带身份**（逐句的短句不得省成"同上"，见本节第 6 条）：
 
 ```text
 （一段一次，放在环境句后）
@@ -38,7 +38,25 @@ The boy narrator's voiceover says: (S3) <d>[Chinese] …</d>
 
 **为什么不能只在"人物定义"里写一次**：`<Subject N>` 定义的是**画面形象**，不是**声音**。一个从不出镜的叙述者根本没有 Subject 可依附，声音只能靠正文写。反过来说，只要旁白是画外音，它就必须在正文里自带身份——这是"看不见的说话人"唯一的挂号方式。
 
+6. **说话人必须和台词写在同一行，旁白用官方的 `An off-screen voiceover says` 句式。** 官方 `ref-en.txt` §5.4 的口径是：`(Sx)` 标识真正的发声源，声音描述后面紧跟 `(Sx)`，台词 `<d>` 紧接其后、同属一句；发声源没有对应 `<Subject N>` 时（叙述者、门外喊话的人），就写一段**稳定的声音描述 + `(Sx)`**。：
 
+   ```text
+   An off-screen voiceover says, in a boy's voice, clear and light, unhurried, (S1) <d>[Chinese] 我小时候，家在法国北边的海港哈佛尔。</d>
+   ```
+
+   中文轨同构：`画外音由少年声念出，清亮偏细、不紧不慢，（S1） <d>…</d>`。
+
+   **为什么不能把编号写在上一行的动作句里、`<d>` 另起一行**：提示词是按行读的，`<d>` 行自身只有 `[Chinese]`，模型只能按最近一行的在场角色配声——上一行写「掌柜抬手」，紧接的旁白就会被掌柜念（《孔乙己》S02 实测翻车：旁白「几天后掌柜说我干不了…」被配成掌柜自述，语义全反）。`(Sx)` 与声音描述必须和 `<d>` 同处一行，才算挂上了号。
+
+   对白同构（画面内人物发声）：
+
+   ```text
+   <Subject 3> (S2) says, in a thick low-pitched male voice with a nasal edge, fifty-two years old, quick delivery, <d>[Chinese] 孔乙己，你脸上又添上新伤疤了！</d>
+   ```
+
+   旁白四件套＝**性别＋年龄＋音色＋语速**，且必须出现「voiceover／画外音」字样，否则模型当普通画外音随意配；同一段里第二句起可写 `The same off-screen voiceover says, in the same voice, …`，但四件套仍要全。
+
+   落地：渲染后跑 `scripts/inline_speakers.py <项目> --voices _build/voices.json`（把段末子句并进 `<d>` 行，可重复运行）；校验口径：`check_prompts.py` 要求 `<d>` **所在行内**同时有 `(Sx)` 与人称动词（says / voiceover / 旁白 / 开口）；若该句是 `00S_场景稿.md` 的旁白行，还要求同一行内有声音描述与语速（`字/秒` 或 `characters per second`）。
 
 **为什么正本用英文**：中文字面能过我们自己的校验器，但官方校验脚本按 ASCII 词数统计，中文正文必然报 `W-DD-SHORT`（误报），且模型对英文结构词的跟随更稳。代价是人工校对要靠对照轨——这不是可选项，交付时必须带 `prompts_cn/`。
 
@@ -159,6 +177,19 @@ overall_soundscape: The stern wake hisses without a break. A pencil rolls half a
 **为什么值得写**：沉默是最便宜也最有效的表演。判决说完之后那 1.5 秒的空，比任何配乐都重；而模型默认会一直铺满声音——你不写，它就不会停。
 
 **判定**：整段只有"环境声"三个字的，视为没做声音设计；静场句必须写清**哪一刻 / 剩什么 / 多久**，只写"安静一下"不算。
+
+## 1.7 环境句里的生活层（活人感、人间烟火、万物生机）
+
+环境句常见的失效写法是"背景是一条石板街，对街是白墙"——固定物全对，但没有一个人，生成出来像布景。硬约束 32 要求「本段环境」与逐镜句都带生活层：
+
+- **环境段**：固定物 + 光位之后，再写一项活的背景（"背景有一个挑夫沿街走远，檐下两个小孩蹲着看地上"）；
+- **逐镜句**：每镜各写一条，不要全段复述同一句（"更远处一个挎竹篮的妇人从白墙前横过"）；
+- **固定写法**：`in the middle distance, soft, back-turned, no eye contact with the lens, height no more than a quarter of the frame, not blocking the fixed elements`（中文轨对应"中景之后、柔焦、背向、不看镜头、身高不超过画面 1/4、不遮挡固定物"）；
+- **人数**：公共空间 1–3 人，群戏场 3–5 人；不要写"熙熙攘攘"（模型会堆满前景，把主角挤出画面）；
+- **禁写**：`empty street` / `no one in frame` / `街面空无一人`。确需空场写 `only the traces of someone who just left: footprints, leaves, the warmth still in the bowl`（"只剩刚走的人的痕迹：脚印、落叶、碗底的余温"）；
+- **室内**：用生活痕迹替代背景人（灯焰、炉灰、碗筷、账页、窗台日影），同样不许"空房间"。
+
+**为什么不能靠后期加人**：H3 每段独立生成，没有跨段上下文；一张板是空场，十段都会是空场。生活层必须在板上、在提示词里、在分镜动作句里三处同时存在，缺一处就漏。
 
 ## 2. 镜头与切点
 
