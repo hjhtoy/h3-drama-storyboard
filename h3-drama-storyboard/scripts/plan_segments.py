@@ -9,14 +9,15 @@
     台	12	伙计们，别放走它！如今咬人可不行！    # 也可手动指定字数
 
 用法:
-    python3 plan_segments.py beats.tsv [--profile cinematic|short] [--max 25] [--rate 4.3]
+    python3 plan_segments.py beats.tsv [--profile cinematic|short] [--max 15] [--rate 4.3]
         [--out 03_骨架.md] [--margin 1.2] [--narration-cap 0.35（可选阈值，不传不告警）]
 
-  片型决定默认上限：cinematic 25 秒｜short（竖屏短剧）15 秒，因为短剧单条 8–15 秒。
-  --max 一旦显式传入，就压过片型默认值。
+  两档默认上限都是 15 秒（H3 官方硬上限：4–15 秒、仅整数）；片型只影响排段密度与机位口径。
+  --max 一旦显式传入，就压过默认值；大于 15 会被钳到 15 并提示。
   两列也能跑：`台\t你竟敢咬人`（省略第二列，字数自动统计）。
 
 输出: 段号、段内起止秒、段时长、镜头数、内容摘要、全片总长与条数、旁白字数占比。
+内容摘要只用于定位节拍，制作时完整使用定稿。
 旁白占比仅作参考统计，不设默认上限；只有显式传入 --narration-cap 时才对超 cap 告警。
 """
 import argparse
@@ -32,22 +33,25 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tsv")
     ap.add_argument("--profile", choices=["cinematic", "short"], default=None,
-                    help="片型：不传时按叙事片 25 秒上限并在输出里提示，请与 02 的拍板一致")
+                    help="片型：不传时按叙事片 15 秒上限并在输出里提示，请与 02 的拍板一致")
     ap.add_argument("--max", type=float, default=None,
-                    help="单条时长上限（秒）；不传则按片型取 25 / 15")
+                    help="单条时长上限（秒）；不传取 15；大于 15 会钳到 15（H3 硬上限）")
     ap.add_argument("--rate", type=float, default=4.3, help="中文语速（字/秒）")
     ap.add_argument("--margin", type=float, default=1.2, help="台词余量（秒）")
     ap.add_argument("--out", default=None, help="把骨架写入文件")
     ap.add_argument("--narration-cap", type=float, default=None,
-                    help="可选：旁白字数占（对白+旁白）的上限；不传则只统计不告警")
+                    help="可选：旁白字数占（对白+旁白）的参考阈值；不传则只统计不告警")
     a = ap.parse_args()
     guessed = a.profile is None and a.max is None
     if a.profile is None:
         a.profile = "cinematic"
     if a.max is None:
-        a.max = 15.0 if a.profile == "short" else 25.0
+        a.max = 15.0
+    if a.max > 15.0:
+        print("（提示）H3 单条上限 15 秒，--max %.1f 已按 15 秒执行。" % a.max)
+        a.max = 15.0
     if guessed:
-        print("（提示）片型未指定：按叙事片 cinematic 取 25 秒上限。"
+        print("（提示）片型未指定：按叙事片 cinematic 取 15 秒上限。"
               "若这部是竖屏短剧，请加 --profile short（8–15 秒），与 02 的拍板保持一致。")
 
     def num(val, default):
@@ -118,7 +122,7 @@ def main():
             f"共 **{len(segs)}** 条，总长 **{total} 秒**（{total // 60} 分 {total % 60} 秒）。", ""]
     over = [i for i, seg in enumerate(segs, 1) if sum(x for x, _ in seg) > a.max]
     if over:
-        head.append(f"> 注意：以下段超过上限，请检查单镜是否过长：{over}")
+        head.append(f"> 注意：以下段超过单条时长上限 {over}。在自然停顿或动作节点拆为接续段，保留完整内容。")
         head.append("")
 
     say_total = n_dialog + n_narr
@@ -129,7 +133,7 @@ def main():
     head.append("")
     if a.narration_cap is not None and narr_ratio > a.narration_cap:
         print(f"WARN 旁白占比 {narr_ratio * 100:.1f}% 超过参考上限 {a.narration_cap * 100:.0f}%："
-              f"可优先把背景材料改成动作 / 对手戏 / 道具承载；剧情需要时旁白保留")
+              "该值仅供统计参考。完整保留定稿旁白，按自然语速安排镜头与接续段。")
 
     out = "\n".join(head + lines) + "\n"
     if a.out:

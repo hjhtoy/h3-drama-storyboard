@@ -178,6 +178,13 @@ def main():
 
     errs, warns, notes = [], [], []
 
+    # 0b. 每段必须有「视觉论点」：一句"从 A 变成 B + 可见证据"，不是剧情概括
+    no_claim = [sg["id"] for _, sg in R.seg_map(scenes)
+                if not (sg.get("claim") or "").strip() or "<" in (sg.get("claim") or "")]
+    if no_claim:
+        warns.append("以下段没有「视觉论点」行（`**视觉论点**：本段要让观众看见…从 A 变成 B，证据是…`）：%s"
+                     % "、".join(no_claim[:8]))
+
     # 0. 段标题括号里的时长必须等于镜和（找不到就靠这条最省事地抓出来）
     for sc, sg in R.seg_map(scenes):
         dec = sg.get("declared")
@@ -298,7 +305,7 @@ def main():
         warns.append("还没做粗剪（06_animatic.md 不存在）：生成视频前必须先按节奏版看一遍")
     else:
         t06 = R.read(p06)
-        n06 = len(re.findall(r"^\|\s*[\d.]+–\s*[\d.]+s\s*\|\s*S\d+b?-\d+\s*\|", t06, re.M))
+        n06 = len(re.findall(r"^\|\s*[\d.]+–\s*[\d.]+s\s*\|\s*S\d+[a-z]?-\d+\s*\|", t06, re.M))
         m06 = re.search(r"总长\s*\*\*(\d+(?:\.\d+)?)\s*秒", t06)
         n03 = sum(v["shots"] for v in seg_info.values())
         if n06 and n06 != n03:

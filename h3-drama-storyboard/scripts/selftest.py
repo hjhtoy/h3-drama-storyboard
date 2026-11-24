@@ -24,6 +24,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKER = os.path.join(HERE, "check_prompts.py")
 LENS = os.path.join(HERE, "check_lens.py")
+PROSE = os.path.join(HERE, "check_prose.py")
 
 # 一条结构完整、能过全部检查的最小提示词（英文正文，8 秒两镜）
 BASE = """subject_definitions:
@@ -40,6 +41,7 @@ retention_analysis:
 detailed_description:
 Live-action, 35mm film grain, overcast diffuse light, low saturation, detail held in the shadows.
 Environment for this segment: waxed narrow boards underfoot, the oval table at centre, a sash window at frame left with a heavy curtain half drawn, an oil lamp hanging above the table, the inner doorway at frame right; the flame is the only key light.
+What this segment must show: the father's day moves from outside to accounted for, and the proof is the purse pushed across the table.
 [Shot 1] Static medium, 45 degrees off axis: <Subject 1> (the father) sets a cloth purse on the table and pushes it with two fingers; left of frame the window and its curtain, right of frame the inner doorway. Plate for this shot: <Subject 2> (E01 plate) - camera inside the door facing west-north-west.
 [Shot 2] At 00:04.000, Static medium close: <Subject 1> (the father) lifts his eyes and says, <d>[Chinese] 交了。</d> left of frame the lamp, right of frame the door jamb. Plate for this shot: <Subject 2> (E01 plate) - camera inside the door facing west-north-west.
 The shot holds through to the end of the video at 8.00 seconds.
@@ -66,7 +68,7 @@ CASES = [
          [(" Plate for this shot: <Subject 2> (E01 plate) - camera inside the door facing west-north-west.\nThe shot holds",
            "\nThe shot holds")], "error"),
     case("缺场景段落", "缺场景段落",
-         [("Environment for this segment: waxed narrow boards underfoot, the oval table at centre, a sash window at frame left with a heavy curtain half drawn, an oil lamp hanging above the table, the inner doorway at frame right; the flame is the only key light.\n", "")], "error"),
+         [("Environment for this segment: waxed narrow boards underfoot, the oval table at centre, a sash window at frame left with a heavy curtain half drawn, an oil lamp hanging above the table, the inner doorway at frame right; the flame is the only key light.\nWhat this segment must show: the father's day moves from outside to accounted for, and the proof is the purse pushed across the table.\n", "")], "error"),
     case("台词塞不进镜长", "台词塞不进镜长",
          [("<d>[Chinese] 交了。</d>",
            "<d>[Chinese] 这个月的房钱我已经交过了，你不必再问第二遍，我说话算数，绝没有拖欠过一天。</d>")], "warn"),
@@ -108,7 +110,7 @@ def run_case(c, workdir):
         text = text.replace(old, new, 1)
     with open(os.path.join(d, "S01_测试_8s.txt"), "w", encoding="utf-8") as f:
         f.write(text)
-    r = subprocess.run([sys.executable, CHECKER, d, "--max", "25", "--require-scene",
+    r = subprocess.run([sys.executable, CHECKER, d, "--max", "15", "--require-scene",
                         "--profile", c.get("profile", "cinematic")],
                        capture_output=True, text=True)
     out = r.stdout + r.stderr
@@ -205,6 +207,31 @@ LENS_BLANK = """# 03 导演分镜表
 | 1 |  |  |  |  |  |  | 3s |  |  |  |
 """
 
+LENS_BREATH_OK = """# 03 导演分镜表
+
+## 场 1｜门口｜外景·正午
+
+### S01 · 进门（6 秒）
+
+| # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 全景 | 缓推 | A01·E01 | 东侧 | 走进 | — | 4s | 停步 | 入画 | 动作接 |
+| 2 | 近景 | 缓推 | A01·E01 | 同上 | 抬手 | 交了 | 2s | 手放下 | 景别 | 硬切 |
+"""
+
+LENS_BREATH_BAD = """# 03 导演分镜表
+
+## 场 1｜门口｜外景·正午
+
+### S01 · 进门（6 秒）
+
+| # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 全景 | 缓推 | A01·E01 | 东侧 | 走进 | 你来了 | 2s | 停步 | 入画 | 动作接 |
+| 2 | 近景 | 缓推 | A01·E01 | 同上 | 抬手 | 交了 | 2s | 手放下 | 景别 | 硬切 |
+| 3 | 近景 | 缓推 | A01·E01 | 同上 | 转身 | 去吧 | 2s | 转身 | 景别 | 硬切 |
+"""
+
 LENS_CASES = [
     lens_case("空表（景别列空）不判配额", 2, "景别列还是空的", LENS_BLANK),
     lens_case("03 十一列模板可读", 0, "1 场", LENS_11),
@@ -215,6 +242,8 @@ LENS_CASES = [
     lens_case("03 九列旧表兼容", 0, "2 镜", LENS_9),
     lens_case("竖屏短剧每场需 2 记短切", 1, "每场 ≥2", LENS_11, "short"),
     lens_case("无表头拒收（不猜列）", 2, "表头", LENS_NOHEAD),
+    lens_case("呼吸配额：一处 4 秒空当放行", 0, "纯视听呼吸", LENS_BREATH_OK, extra=["--breath", "4.0"]),
+    lens_case("呼吸配额：全是对白要报", 1, "纯视听呼吸", LENS_BREATH_BAD, extra=["--breath", "4.0"]),
 ]
 
 
@@ -223,8 +252,77 @@ def run_lens_case(c, workdir):
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "03_导演分镜表.md"), "w", encoding="utf-8") as f:
         f.write(c["table"])
-    r = subprocess.run([sys.executable, LENS, d, "--profile", c["profile"]] + c["extra"],
-                       capture_output=True, text=True)
+    cmd = [sys.executable, LENS, d, "--profile", c["profile"]] + c["extra"]
+    if "--breath" not in c["extra"]:
+        cmd.append("--no-breath")          # 呼吸配额另有专测，旧夹具不参与
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    if r.returncode != c["rc"]:
+        return False, "退出码 %d，预期 %d" % (r.returncode, c["rc"]), out
+    if c["txt"] and c["txt"] not in out:
+        return False, "未报出预期信息：%s" % c["txt"], out
+    return True, "", out
+
+
+PROSE_GOOD = """subject_definitions:
+<Subject 1> is a clerk, see A01_test.png <Picture 1>: a thin man in a grey coat.
+
+summary:
+[reference generation] A clerk folds a letter under an oil lamp while his wife scrapes the pot.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - coat, cuffs, watch chain.
+
+detailed_description:
+Live-action, 35mm film grain, cold grey-green grade, light ratio 1:4, 4300K overcast daylight.
+Environment for this segment: the dining room at dusk, its boards waxed to a dull sheen; the oil lamp sits at the table's left third and throws the man's shadow across the ledger, where it stops at the inkwell. A thin ring of water has already formed under the pot. What this segment must show: the family's poverty moves from hidden to visible, and the proof is the salt jar, scraped empty with a knife.
+[Shot 1] A medium shot from the right side at ninety degrees: he folds the letter along its old crease, twice, until the paper will not close; the wool of his cuff drags audibly on the stiff shirt.
+[Shot 2] At 00:04.500, the shot cuts to a close shot of his hands: the brass watch chain is wound twice around his finger, then released; the lid is not shut, and the second hand casts a small moving patch of light on the wood.
+
+overall_soundscape: The lamp wick hisses low; a knife scrapes ceramic in the next room.
+
+non_diegetic_music: N/A. No score, no music.
+"""
+
+PROSE_BAD = PROSE_GOOD.replace(
+    "Live-action, 35mm film grain, cold grey-green grade, light ratio 1:4, 4300K overcast daylight.",
+    "Cinematic, moody, dramatic, stunning 35mm film look with a heavy sense of unease.").replace(
+    "A medium shot from the right side at ninety degrees: he folds the letter along its old crease, twice, until the paper will not close; the wool of his cuff drags audibly on the stiff shirt.",
+    "A beautiful, dramatic, very heavy shot of the man standing in the room with an epic sense of dignity and despair while the camera slowly pushes in with a profound and extremely emotional feeling that is deeply haunting.")
+
+PROSE_NO_CLAIM = PROSE_GOOD.replace(
+    " What this segment must show: the family's poverty moves from hidden to visible, and the proof is the salt jar, scraped empty with a knife.", "")
+
+PROSE_BOILER_A = PROSE_GOOD.replace(
+    "the dining room at dusk, its boards waxed to a dull sheen",
+    "behind the characters are the fence and the gate, the ground is yellow earth")
+PROSE_BOILER_B = PROSE_GOOD.replace(
+    "the dining room at dusk, its boards waxed to a dull sheen",
+    "behind the characters are the fence and the gate, the ground is yellow earth").replace(
+    "S01", "S02")
+
+PROSE_CASES = [
+    dict(name="文风：空词要报", files=[("S01_测试_9s.txt", PROSE_BAD)],
+         args=[], rc=1, txt="空词"),
+    dict(name="文风：合格样本零错", files=[("S01_测试_9s.txt", PROSE_GOOD)],
+         args=[], rc=0, txt="结果: PASS"),
+    dict(name="文风：缺论点句只提示", files=[("S01_测试_9s.txt", PROSE_NO_CLAIM)],
+         args=[], rc=0, txt="缺视觉论点句"),
+    dict(name="文风：--strict 把缺论点当门槛", files=[("S01_测试_9s.txt", PROSE_NO_CLAIM)],
+         args=["--strict"], rc=1, txt="结果: FAIL"),
+    dict(name="文风：跨段通稿句", files=[("S01_测试_9s.txt", PROSE_BOILER_A), ("S02_测试_9s.txt", PROSE_BOILER_B)],
+         args=[], rc=0, txt="跨段通稿句"),
+]
+
+
+def run_prose_case(c, workdir):
+    d = os.path.join(workdir, "prose_" + _slug(c["name"]))
+    os.makedirs(os.path.join(d, "prompts"), exist_ok=True)
+    for fn, body in c["files"]:
+        with open(os.path.join(d, "prompts", fn), "w", encoding="utf-8") as f:
+            f.write(body)
+    cmd = [sys.executable, PROSE, d] + c["args"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     out = r.stdout + r.stderr
     if r.returncode != c["rc"]:
         return False, "退出码 %d，预期 %d" % (r.returncode, c["rc"]), out
@@ -304,6 +402,9 @@ T03 = """# 03 导演分镜表
 ## 场 1｜办公室｜内景·日
 
 ### S01 · 推表（6 秒）
+
+**起幅**：无
+**视觉论点**：本段要让观众看见：父亲从"想交出去"变成"被拒绝"，证据是怀表停在桌面中间。
 
 | # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -436,6 +537,9 @@ def run_init_case(c, workdir):
     out = r.stdout + r.stderr
     if r.returncode != 0:
         return False, "脚手架退出码 %d" % r.returncode, out
+    base02 = open(os.path.join(d, "02_视觉基准.md"), encoding="utf-8").read()
+    if "参数卡" not in base02 or "光比" not in base02:
+        return False, "02 模板缺参数卡（光比/色温/…）", base02[:300]
     exists = os.path.isfile(os.path.join(d, "00S_场景稿.md"))
     if exists != c["expect_file"]:
         return False, "00S 存在性不符（实际 %s）" % exists, out
@@ -474,12 +578,17 @@ R03 = """# 03 导演分镜表 · 推表
 
 ### S01 · 推表（6 秒）
 
+**起幅**：无
+**视觉论点**：本段要让观众看见：父亲从"想交出去"变成"被拒绝"，证据是怀表停在桌面中间。
+
 | # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 近景 | 越肩 | A01 · E01 | 门口 | 坐下 | 父亲：这块表，你留着。 | 4s | 表在桌上 | 空间 | 硬切 |
 | 2 | 近景 | 侧 90° | A01 · P01 | 桌边 | 推表 | 女儿：我不要。 | 2s | 手停半空 | 动作 | 动作接 |
 
 ### S02 · 沉默（9 秒）
+
+**视觉论点**：本段要让观众看见：沉默从"尴尬"变成"默认"，证据是钟摆响过两声他仍没有起身。
 
 | # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -539,6 +648,9 @@ def run_render_case(workdir):
     out += r.stdout + r.stderr
     if r.returncode != 0:
         return False, "渲染器退出码 %d" % r.returncode, out
+    prom = [f for f in os.listdir(os.path.join(d, "prompts")) if f.startswith("S01")][0]
+    if "本段要让观众看见：父亲从" not in open(os.path.join(d, "prompts", prom), encoding="utf-8").read():
+        return False, "渲染器没有把 03 的视觉论点追加进提示词", out
     d04 = open(os.path.join(d, "04_分场剧本.md"), encoding="utf-8").read()
     d05 = open(os.path.join(d, "05_时间轴骨架.md"), encoding="utf-8").read()
     if "〔S01 · 推表〕（6.0 秒 / 2 镜）" not in d04:
@@ -547,7 +659,7 @@ def run_render_case(workdir):
         return False, "05 没有总长", d05[:400]
     # 生成出来的提示词必须能过 --require-scene
     rc = subprocess.run([sys.executable, CHECKER, os.path.join(d, "prompts"),
-                         "--require-scene", "--max", "25"], capture_output=True, text=True)
+                         "--require-scene", "--max", "15"], capture_output=True, text=True)
     out += rc.stdout + rc.stderr
     if rc.returncode != 0:
         return False, "机器渲染出来的提示词过不了 check_prompts", rc.stdout
@@ -634,6 +746,23 @@ shots:
 1: {{A01}} sits down. 本镜场景取 {{E01}}（E01 板）：机位在门口朝西；画面左侧是书架，右侧是窗；脚下木地板。 He says in a flat middle-aged male voice,
 2: A still frame of {{A01}} looking out of the window. 本镜场景取 {{E01}}（E01 板）：机位在桌侧；画面左侧是窗，右侧是门；脚下木地板。 Narration in this segment is the boy narrator's: Joseph, sixteen, a clear adolescent male voice, unhurried. The boy narrator's voiceover says: (S2)
 """
+
+
+def run_claim_case(workdir):
+    d = mk_render_project(workdir, "claimless")
+    subprocess.run([sys.executable, RENDER, d, "--prompts"], capture_output=True, text=True)
+    with open(os.path.join(d, "03_导演分镜表.md"), encoding="utf-8") as f:
+        t = f.read()
+    t = "\n".join(x for x in t.split("\n") if not x.strip().startswith("**视觉论点**"))
+    with open(os.path.join(d, "03_导演分镜表.md"), "w", encoding="utf-8") as f:
+        f.write(t)
+    r = subprocess.run([sys.executable, CROSS, d], capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    if r.returncode != 0:
+        return False, "缺论点只应告警，不该失败", out
+    if "没有「视觉论点」" not in out:
+        return False, "缺视觉论点没有被报出来", out
+    return True, "", out
 
 
 def run_speaker_case(workdir):
@@ -730,7 +859,7 @@ def run_profile_case(workdir):
         return False, "缺 02 时没拒绝", r.stdout
 
     for body, cap, word in (("| 画幅 | 9:16 竖屏（短剧 short） |\n", "15 秒", "短剧"),
-                            ("| 画幅 | 16:9 横屏（叙事片 cinematic） |\n", "25 秒", "叙事片")):
+                            ("| 画幅 | 16:9 横屏（叙事片 cinematic） |\n", "15 秒", "叙事片")):
         with open(base, "w", encoding="utf-8") as f:
             f.write("# 02\n\n" + body)
         r = subprocess.run([sys.executable, RENDER, d], capture_output=True, text=True)
@@ -772,7 +901,7 @@ def main():
         os.makedirs(adir, exist_ok=True)
         for png in ("A02_菲利普_四视图.png", "E01_家中客饭厅.png"):
             open(os.path.join(adir, png), "w").close()
-        r = subprocess.run([sys.executable, CHECKER, base_dir, "--max", "25", "--require-scene",
+        r = subprocess.run([sys.executable, CHECKER, base_dir, "--max", "15", "--require-scene",
                             "--strict", "--assets", adir], capture_output=True, text=True)
         ok = "合计 error=0 warn=0" in r.stdout  # 只看合计行，别被每个文件的 error=0 warn=0 蒙住
         ran.append("基线")
@@ -801,6 +930,8 @@ def main():
 
         say("单源渲染 + 提示词 + 跨层核对", *run_render_case(work))
 
+        say("03 缺视觉论点要告警", *run_claim_case(work))
+
         ok, why, out = run_speaker_case(work)
         say("说话人列：旁白进 <d> / 04 与 srt 有归属", ok, why, out)
 
@@ -813,6 +944,10 @@ def main():
 
         for c in LENS_CASES:
             ok, why, out = run_lens_case(c, work)
+            say(c["name"], ok, why, out)
+
+        for c in PROSE_CASES:
+            ok, why, out = run_prose_case(c, work)
             say(c["name"], ok, why, out)
     finally:
         shutil.rmtree(work, ignore_errors=True)

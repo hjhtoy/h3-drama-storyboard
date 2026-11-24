@@ -4,12 +4,12 @@
 
 用法:
     python3 check_prompts.py <提示词目录> [--source 原文.txt | --screenplay 00S_场景稿.md]
-                              [--max 25] [--strict]
+                              [--max 15] [--strict]
 
 可选:
     --source  原文文件，提供后做「台词覆盖率」比对（缺一句即报错）
     --screenplay  00S_场景稿.md，作为台词基线对账（开关=开时用；〔拆〕与（新增）单独计数）
-    --max     单条时长上限，默认 25 秒
+    --max     单条时长上限，默认 15 秒（H3 硬上限；大于 15 会被钳制）
     --require-scene  要求每段挂 E 系列场景资产、写「本段环境」，且每一镜都点名本镜取景板并写清画左画右（默认仅告警）
     --profile  cinematic=叙事片（禁怼脸/直视镜头，默认）/ short=竖屏短剧（允许正面近景，只禁看镜头）
     --strict  把全部 WARN 升级为失败
@@ -320,6 +320,11 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
     if ("本段环境" not in _dd0) and ("Environment for this segment" not in _dd0):
         msg = "detailed_description 缺场景段落（中文「本段环境」或英文「Environment for this segment」；须写地面材质/背景固定物/光位）"
         (errs if require_scene else warns).append(msg)
+    # 视觉论点句：环境段末尾必须有一句"从 A 变成 B + 可见证据"，固定引导语便于机器核
+    if not (re.search(r"本段要让观众看见", _dd0) or re.search(r"What this segment must show", _dd0, re.I)):
+        msg = ("环境段缺视觉论点句（固定引导语「本段要让观众看见：…从 A 变成 B，证据是…」"
+               "/「What this segment must show: …」；它不是剧情概括，见 references/09-prose-craft.md 第 4 节）")
+        (errs if require_scene else warns).append(msg)
 
     # 每镜是否点名本镜取景板（口径 A：正文写 <Subject N>，不写文件名），
     # 且该 Subject 确实在本段被定义为场景条目
@@ -493,7 +498,7 @@ def main():
     ap.add_argument("--source", default=None)
     ap.add_argument("--screenplay", default=None, metavar="FILE",
                     help="00S_场景稿.md：以场景稿为台词基线对账；〔拆〕片段仍要求出现，（新增）单独计数")
-    ap.add_argument("--max", type=float, default=25.0)
+    ap.add_argument("--max", type=float, default=15.0)
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--require-full", action="store_true",
                     help="要求台词 100%% 覆盖；默认允许阶段性缺口（仅告警）")
@@ -508,6 +513,9 @@ def main():
     ap.add_argument("--profile", choices=["cinematic", "short"], default="cinematic",
                     help="片型：cinematic=叙事片（默认，禁怼脸/直视）/ short=竖屏短剧（只禁看镜头）")
     a = ap.parse_args()
+    if a.max > 15.0:
+        print("（提示）H3 单条上限 15 秒，--max %.1f 已按 15 秒执行。" % a.max)
+        a.max = 15.0
     global NARR_TEXTS
     if a.screenplay and os.path.isfile(a.screenplay):
         NARR_TEXTS = tuple(

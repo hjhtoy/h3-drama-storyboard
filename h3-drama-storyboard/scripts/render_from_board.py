@@ -65,7 +65,7 @@ def _seg_no(sid):
 
 
 def parse_episodes(text):
-    """分集表：| EP01 | 目标时长 | S01–S05 | … |  →  {"EP01": [(S01, S05)]}；S05– 视为开区间"""
+    """分集表：| EP01 | 预计时长 | S01–S05 | … |  →  {"EP01": [(S01, S05)]}；S05– 视为开区间"""
     out, in_ep = {}, False
     for line in text.split("\n"):
         s = line.strip()
@@ -116,11 +116,13 @@ def parse_03(text):
             cols = None
             continue
 
-        if s.startswith("**起幅**") or s.startswith("**说明**"):
+        if s.startswith("**起幅**") or s.startswith("**说明") or s.startswith("**视觉论点"):
             if cur_seg is not None:
                 body = re.sub(r"^\*\*[^*]+\*\*\s*[：:]?\s*", "", s).strip()
                 if s.startswith("**起幅**"):
                     cur_seg["start_note"] = body
+                elif s.startswith("**视觉论点"):
+                    cur_seg["claim"] = body
                 else:
                     cur_seg["note"] = body
             continue
@@ -207,8 +209,16 @@ def asset_names(project):
     names, pngs = {}, {}
     p1 = os.path.join(project, "01_资产清单.md")
     if os.path.isfile(p1):
-        for m in re.finditer(r"^###\s*([AEP]\d\d)\s*([^\n（(]*)", read(p1), re.M):
+        t1 = read(p1)
+        for m in re.finditer(r"^###\s*([AEP]\d\d)\s*([^\n（(]*)", t1, re.M):
             names[m.group(1)] = m.group(2).strip() or m.group(1)
+        # 01 清单自带「落盘文件」，没有 01C 时也要能对账到真实 PNG 名
+        for blk in re.split(r"^###\s+", t1, flags=re.M)[1:]:
+            head = blk.split("\n", 1)[0]
+            m = re.match(r"([AEP]\d\d)\b", head)
+            fn = re.search(r"落盘文件[^：:]*[：:]\s*`?([^`\n]+\.png)`?", blk)
+            if m and fn:
+                pngs[m.group(1)] = os.path.basename(fn.group(1).strip())
     p2 = os.path.join(project, "01C_资产生图提示词.md")
     if os.path.isfile(p2):
         t = read(p2)
@@ -269,7 +279,7 @@ def render_04(title, scenes, names):
 
 # ---------------------------------------------------------------- 05
 def render_05(title, scenes, episodes, profile):
-    cap = 15.0 if profile == "short" else 25.0
+    cap = 15.0  # H3 官方硬上限：4–15 秒，叙事片与短剧同用
     segs = []
     t = 0.0
     for sc, sg in seg_map(scenes):
@@ -320,7 +330,7 @@ def render_05(title, scenes, episodes, profile):
         nxt = segs[i + 1]
         first = nxt["sg"]["shots"][0]
         start_note = nxt["sg"].get("start_note") or first["pos"] or "（未填）"
-        L.append("| %s → %s | %s | %s | 人工核（动作须已完成、站位连续） |" % (
+        L.append("| %s → %s | %s | %s | 人工核（因果与时空、动作结果、人物、道具和场景） |" % (
             x["sg"]["id"], nxt["sg"]["id"], last["end"] or "（未填）", start_note))
 
     L += ["", "## 五、分集合计", "",
@@ -361,11 +371,13 @@ shots:
 
 
 def load_en(project, sid):
-    for sub in ("en", "cn"):
-        p = os.path.join(project, "_build", sub, sid + ".txt")
-        if os.path.isfile(p):
-            return p
-    return None
+    p = os.path.join(project, "_build", "en", sid + ".txt")
+    return p if os.path.isfile(p) else None
+
+
+def load_cn(project, sid):
+    p = os.path.join(project, "_build", "cn", sid + ".txt")
+    return p if os.path.isfile(p) else None
 
 
 def parse_en(text):
@@ -407,6 +419,7 @@ def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
             d = "is %s, keep it exactly as numbered in 01_资产清单.md." % names.get(c, c)
         png = pngs.get(c) or "%s_%s.png" % (c, names.get(c, "未命名"))
         d = d.rstrip("。 .")
+        d = re.sub(r"人物条目只提供人物形貌与服装，背景一律取本场景条目，不得保留任何灰.影棚无缝底[。.]?", "", d).rstrip("，,。 .")
         line = "<Subject %d> %s, see %s <Picture %d>。" % (idx[c], d, png, idx[c])
         if c.startswith("E"):
             line += "人物条目只提供人物形貌与服装，背景一律取本场景条目，不得保留任何灰白影棚无缝底。"
@@ -420,16 +433,57 @@ def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
         for c in codes:
             if c in present or "{{%s}}" % c in shots.get(sh["no"], ""):
                 used[c].append(sh["no"])
+    def anchor_text(desc, cn=False):
+        t = re.sub(r"\s*see\s+\S+\.png.*$", "", desc or "")
+        t = re.sub(r"人物条目只提供人物形貌与服装，背景一律取本场景条目，不得保留任何灰.影棚无缝底[。.]?", "", t)
+        t = re.sub(r"^\s*(is|是)\s+", "", t)
+        parts = [x.strip(" 。.,，") for x in re.split(r"[,，]", t) if x.strip(" 。.,，")]
+        if len(parts) > 1:
+            parts = parts[1:]          # 去掉人名/条目名
+        parts = parts[:5]
+        if not parts:
+            return ""
+        if cn:
+            return "保留" + "、".join(parts) + "。"
+        if len(parts) == 1:
+            return "keep " + parts[0] + "."
+        return "keep " + ", ".join(parts[:-1]) + " and " + parts[-1] + "."
+
     for c in codes:
         n = idx[c]
-        mark = meta.get("%s retention" % c, "fully_preserved - keep every anchor as numbered in 01_资产清单.md.")
+        mark = meta.get("%s retention" % c)
+        if not mark:
+            a = anchor_text(meta.get(c, ""), cn)
+            if a:
+                mark = "fully_preserved - " + a
+            else:
+                mark = "fully_preserved - keep every anchor as numbered in 01_资产清单.md."
         where = used[c] or [sh["no"] for sh in sg["shots"]]
         L.append("<Subject %d> (appears in %s): %s" % (
             n, ", ".join("[Shot %d]" % x for x in where), mark))
 
     env_text = re.sub(r"^第?本段环境\s*[：:]\s*", "", meta.get("env") or "（待补本段环境）")
     L += ["", "detailed_description:", meta.get("style") or "Photoreal, natural light, restrained colour.",
-          "本段环境：%s" % env_text]
+          ("本段环境：%s" if cn else "Environment for this segment: %s") % env_text]
+    if cn:
+        claim = (sg.get("claim") or meta.get("claim") or "").strip().rstrip("。 .")
+        if claim and not re.match(r"本段要让观众看见", claim):
+            claim = "本段要让观众看见：%s" % claim
+    else:
+        claim = (meta.get("claim_en") or meta.get("claim") or sg.get("claim") or "").strip().rstrip("。 .")
+        if claim and not re.match(r"What this segment must show", claim, re.I):
+            claim = "What this segment must show: %s" % claim
+    if claim:
+        L.append(claim)
+    spk_map, spk_n = {}, 0
+    for sh in sg["shots"]:
+        if not sh["dlg"]:
+            continue
+        raw = (sh.get("spk") or "").strip()
+        key = "NARR" if NARR_SPK.match(raw) else (re.search(r"S(\d+)", raw).group(1) if re.search(r"S(\d+)", raw) else "1")
+        if key not in spk_map:
+            spk_n += 1
+            spk_map[key] = str(spk_n)
     for sh in sg["shots"]:
         body = shots.get(sh["no"], "")
         for c in codes:
@@ -440,7 +494,22 @@ def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
             offset = sum(x["dur"] for x in sg["shots"][:sh["no"] - 1])
             L.append("[Shot %d] At %s, %s" % (sh["no"], TC(offset), body or "（待补本镜正文）"))
         if sh["dlg"]:
-            L.append("<d>[Chinese] %s</d>" % sh["dlg"])
+            spk = (sh.get("spk") or "").strip()
+            key = "NARR" if NARR_SPK.match(spk) else (re.search(r"S(\d+)", spk).group(1) if re.search(r"S(\d+)", spk) else "1")
+            sx = spk_map.get(key, "1")
+            if cn:
+                if NARR_SPK.match(spk):
+                    tag = ("画外音（若瑟夫的少年声线，十二三岁，清亮偏细，4.4 字/秒）"
+                           "开口说（S%s）" % sx)
+                else:
+                    tag = "S%s 开口说（S%s）" % (sx, sx)
+            else:
+                if NARR_SPK.match(spk):
+                    tag = ("An off-screen voiceover says, in the boy narrator's voice, "
+                           "twelve to thirteen, clear and light, 4.4 characters per second, (S%s)" % sx)
+                else:
+                    tag = "S%s says, (S%s)" % (sx, sx)
+            L[-1] = L[-1] + " " + tag + " <d>[Chinese] %s</d>" % sh["dlg"]
     close = "镜头保持到本片 %.2f 秒处结束。" % total
     L += [close, "", "overall_soundscape:", (meta.get("sound") or "Room tone only."),
           "", "non_diegetic_music:", "N/A",
@@ -458,13 +527,19 @@ def render_prompts(project, scenes, names, pngs, episodes, dry=False):
     for sc, sg in seg_map(scenes):
         src = load_en(project, sg["id"])
         if not src:
-            out.append((sg["id"], None, "缺 _build/en/%s.txt（英文正文不在机器可生成范围内）" % sg["id"]))
+            out.append((sg["id"], None, "缺 _build/en/%s.txt（英文正文不在机器可生成范围内）" % sg["id"], None))
             continue
         meta, shots = parse_en(read(src))
         total = sum(x["dur"] for x in sg["shots"])
         fname = "%s_%s_%ds.txt" % (sg["id"], title_slug(sg["title"]), int(round(total)))
         body = build_prompt(project, sc, sg, meta, shots, names, pngs, ep_of(episodes, sg["id"]))
-        out.append((sg["id"], fname, body))
+        body_cn = None
+        cn_src = load_cn(project, sg["id"])
+        if cn_src:
+            meta_cn, shots_cn = parse_en(read(cn_src))
+            body_cn = build_prompt(project, sc, sg, meta_cn, shots_cn, names, pngs,
+                                   ep_of(episodes, sg["id"]), cn=True)
+        out.append((sg["id"], fname, body, body_cn))
     return out
 
 
@@ -497,7 +572,7 @@ def detect_profile(project):
 def ask_profile(reason):
     print("片型未拍板，无法渲染：%s。" % reason)
     print("  这一步必须先问用户，二选一（中途不改）：")
-    print("    A. 16:9 横屏 —— 叙事片 cinematic：单段 ≤25 秒，机位禁令严（禁怼脸、视线偏 ≥20°）")
+    print("    A. 16:9 横屏 —— 叙事片 cinematic：单段 ≤15 秒，机位禁令严（禁怼脸、视线偏 ≥20°）")
     print("    B. 9:16 竖屏 —— 短剧 short：单段 8–15 秒，允许正面近景（近景组 ≥40%），视线偏 ≥10°")
     print("  用户拍板后，把 02_视觉基准.md 的「画幅」栏改成只留一个，例如：")
     print("    | 画幅 | 16:9 横屏（叙事片 cinematic）；人物板 1536×1024 |")
@@ -562,16 +637,23 @@ def main():
         pd = os.path.join(a.project, "prompts")
         os.makedirs(pd, exist_ok=True)
         ok, miss = 0, 0
-        for sid, fname, body in res:
+        pcn = os.path.join(a.project, "prompts_cn")
+        os.makedirs(pcn, exist_ok=True)
+        for sid, fname, body, body_cn in res:
             if fname is None:
                 print("  · %s %s" % (sid, body))
                 miss += 1
                 continue
             open(os.path.join(pd, fname), "w", encoding="utf-8").write(body)
             print("  ✓ prompts/%s" % fname)
+            if body_cn:
+                open(os.path.join(pcn, fname), "w", encoding="utf-8").write(body_cn)
+                print("  ✓ prompts_cn/%s" % fname)
+            else:
+                print("  · %s 缺 _build/cn 正文，中文轨未出" % sid)
             ok += 1
         print("  prompts：%d 段已渲染（骨架/编号/时间码/台词由机器负责，正文取自 _build/en/）" % ok)
-        fresh = {f for _, f, _ in res if f}
+        fresh = {f for _, f, _, _ in res if f}
         stale = [f for f in os.listdir(pd)
                  if re.match(r"S\d+\w?_", f) and f.endswith(".txt") and f not in fresh]
         for f in stale:
@@ -580,9 +662,13 @@ def main():
                 print("  · 已删同段旧文件 prompts/%s" % f)
             else:
                 print("  · 同段旧文件仍在：prompts/%s（加 --clean-stale 可清掉）" % f)
-        for sid, fname, body in res:
+        for sid, fname, body, _ in res:
             if fname:
-                meta, shots = parse_en(read(load_en(a.project, sid)))
+                src_en = load_en(a.project, sid)
+                if not src_en:
+                    miss += 1
+                    continue
+                meta, shots = parse_en(read(src_en))
                 missing = [n for n in range(1, len([s for s in seg_map(scenes) if s[1]["id"] == sid][0][1]["shots"]) + 1)
                            if n not in shots]
                 if missing:

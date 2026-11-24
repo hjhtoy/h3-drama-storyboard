@@ -86,6 +86,8 @@ def parse(md):
                     cols["dur"] = i
                 elif "转出" in k:
                     cols["out"] = i
+                elif "对白" in k or "台词" in k:
+                    cols["dlg"] = i
                 elif k in ("#", "镜号", "编号"):
                     cols["no"] = i
             continue
@@ -107,6 +109,7 @@ def parse(md):
             cam=cells[cols["cam"]] if "cam" in cols and cols["cam"] < len(cells) else "",
             dur=dur,
             out=cells[cols["out"]] if "out" in cols and cols["out"] < len(cells) else "",
+            dlg=cells[cols["dlg"]] if "dlg" in cols and cols["dlg"] < len(cells) else "",
         ))
     return rows
 
@@ -121,6 +124,9 @@ def main():
     ap.add_argument("--wide", type=float, default=None, help="大景别配额，默认按片型")
     ap.add_argument("--short", type=float, default=None, help="短切阈值秒数，默认按片型")
     ap.add_argument("--exempt", default="", help="豁免的场号，逗号分隔，如 4")
+    ap.add_argument("--breath", type=float, default=4.0,
+                    help="纯视听呼吸阈值：连续多少秒无台词算一次（默认 4.0，每集至少一次）")
+    ap.add_argument("--no-breath", action="store_true", help="跳过呼吸配额检查（仅限明确豁免的项目）")
     a = ap.parse_args()
 
     prof_note = ""
@@ -233,6 +239,54 @@ def main():
             print("  %s-%d  %s" % (seg or "?", j, t))
     else:
         print("\n转场：全是硬切。若全片没有一处动作接/声音先入，节奏会显得平。")
+
+    # 10. 纯视听呼吸：每集至少一次连续 ≥N 秒无台词（只有环境声与动作）
+    if not a.no_breath:
+        def run_len(rs):
+            best, cur = 0.0, 0.0
+            for r in rs:
+                d = (r.get("dlg") or "").strip()
+                if d in ("", "—", "-", "无"):
+                    cur += r["dur"] or 0
+                    best = max(best, cur)
+                else:
+                    cur = 0.0
+            return best
+
+        episodes = {"EP01": None}
+        try:
+            import render_from_board as _R2
+            board = open(os.path.join(a.project, a.file), encoding="utf-8").read()
+            episodes = _R2.parse_episodes(board) or {"EP01": None}
+        except Exception:                                          # noqa: BLE001
+            pass
+        best_by_ep = OrderedDict((e, 0.0) for e in episodes)
+        prev_seg, cur = None, 0.0
+        for g, rs in groups.items():
+            if g in exempt:
+                continue
+            for r in rs:
+                ep = "EP01"
+                if r["seg"]:
+                    try:
+                        ep = _R2.ep_of(episodes, r["seg"])
+                    except Exception:                              # noqa: BLE001
+                        ep = "EP01"
+                # 呼吸不能跨段：段间有切点与状态交接，连续无台词只在段内算
+                if r["seg"] != prev_seg:
+                    cur, prev_seg = 0.0, r["seg"]
+                d = (r.get("dlg") or "").strip()
+                if d in ("", "—", "-", "无"):
+                    cur += r["dur"] or 0
+                    best_by_ep[ep] = max(best_by_ep.get(ep, 0.0), cur)
+                else:
+                    cur = 0.0
+        eps_bad = [e for e, b in best_by_ep.items() if b + 1e-6 < a.breath]
+        judge("纯视听呼吸", "%d/%d 集" % (len(best_by_ep) - len(eps_bad), len(best_by_ep)),
+              "每集 ≥%.1fs" % a.breath, not eps_bad,
+              "（最长无台词连续：%s）%s" % (
+                  "、".join("%s %.1fs" % (e, b) for e, b in best_by_ep.items()),
+                  "　不足：%s" % "、".join(eps_bad) if eps_bad else ""))
 
     print("\n结果:", "PASS" if ok else "FAIL")
     return 0 if ok else 1

@@ -79,6 +79,7 @@ retention_analysis:
 detailed_description:
 Live-action, cinematic, 35mm film grain, cold cyan-grey grade, flat overcast light. Shot in the manner of a 1970s Soviet studio historical film: fine film grain, shadows pushed cyan, mid-tones grey-green, low saturation, slight fade, soft diffuse daylight.
 Environment for this segment: the open market square under hard midday sun, beneath it trodden pale dust carrying a thin layer of floating dust; along the north side shuttered stalls whose boards cast short soft shadows, two tavern doorways reading as near-black blocks. Camera plates used in this segment: E01 (the camera at the south-west corner looking east along the main axis). Fixtures do not move between shots; only the camera height and framing change.
+What this segment must show: the constable's authority moves from display to collapse, and the proof is his coat going from half-off his shoulders to fully buttoned.
 [Shot 1] Static wide shot from the south-west corner along the main axis: the square empty in the foreground, dust drifting across it in sheets; from frame right <Subject 1> walks in, the dark greatcoat hem swinging with his stride, one narrow highlight catching the brass buttons. Plate for this shot: <Subject 3> (E01 plate) - camera at the south-west corner facing east; left of frame the shuttered stalls, right of frame the two dark doorways, mid-ground the rutted dust, with short hard shadows falling north.
 [Shot 2] At 00:05.000, the shot cuts to a low-angle medium shot, the camera trucks right with small amplitude at slow speed: <Subject 2> (the policeman) enters from frame right half a step behind, carrying the wicker basket with the gooseberries sitting below the rim. He says in a flat, dutiful mid-range male voice (S1): <d>[Chinese] 好像出乱子了，官长！……</d> He closes his mouth at the end of the line and keeps his shoulder line turned toward the yard gate. Plate for this shot: <Subject 3> (E01 plate) - camera at the south-west corner facing east; left of frame the stalls and the west end of the square, right of frame the yard gate and its posts, the ground dust pressed into wheel tracks underfoot, the light still falling from the south with short shadows.
 The shot holds through to the end of the video at 11.00 seconds.
@@ -150,7 +151,9 @@ non_diegetic_music: <1–3 句英文；无配乐写 `N/A`>
 - 人：写**他在做的小事**——呼吸、眨眼、重心微沉，不写"他不动"；
 - 摄影机：只写一句 `static, on a tripod`，**多写反而会把剪点带漂**。
 
-**② 台词跨切点用 `<scenetrans>`。** 同一句台词被剪点切开时，在**两段连接处**都写 `<scenetrans>`，并用一句说明声音跨切点连续（`continues seamlessly across the cut` / `carries over from the previous shot`）。句尾被片长截断用 `<cutoff>`。**注意**：本流程原则上每句台词收在单镜内，所以通常为零——这是正常的，不要为了"用上标记"硬拆句子。
+**② 先排足发声时间，再标连续切点。** 优先让整句在单镜内说完。确需跨同一视频内的镜头时，在相邻镜两侧都用 `<scenetrans>`，并说明同一声源跨切点连续（`continues seamlessly across the cut` / `carries over from the previous shot`）。单条视频装不下时，在自然停顿处逐字续到接续段。`<cutoff>` 仅标记定稿本身安排的发声截断。
+
+**独立视频段按首尾状态对接。** 对照上一段的最后一镜与本段首镜，写清动作结果、人物位置与反应、道具的持有和状态、相应场景板及光位。用本段自己的 Subject 标签指向同一 A/E/P 资产及状态。换时空时把辨认线索写进首镜，转出音画线索与下段的接法一起核对。
 
 **③ 听不清的音节用 `[unclear]`**，不要猜写、不要改写。只用于参考音频里确实含混的片段；本流程若不是"音频复用/参考"任务（纯文生或纯图生），一般用不到这条。
 
@@ -190,6 +193,50 @@ overall_soundscape: The stern wake hisses without a break. A pencil rolls half a
 - **室内**：用生活痕迹替代背景人（灯焰、炉灰、碗筷、账页、窗台日影），同样不许"空房间"。
 
 **为什么不能靠后期加人**：H3 每段独立生成，没有跨段上下文；一张板是空场，十段都会是空场。生活层必须在板上、在提示词里、在分镜动作句里三处同时存在，缺一处就漏。
+
+## 1.8 画面句的美：论点句、感官细节与预算
+
+提示词的"漂亮"不是辞藻，是**决策密度**。写法细则与 20 组 before/after 样板见 `09-prose-craft.md`；本节只给落进提示词的硬口径。
+
+**① 视觉论点句（每段一句，环境段末尾，固定引导语）**
+
+```text
+本段要让观众看见：<谁的状态/关系/信息> 从 <A> 变成 <B>，证据是 <哪一个物或动作>。
+What this segment must show: <X> moves from <A> to <B>, and the proof is <a visible object or action>.
+```
+
+- 它由渲染器从 `03_导演分镜表.md` 的 `**视觉论点**` 行自动追加，`_build/en` 不要另写一份；改论点只改 03。
+- 不许写"本段营造紧张气氛""表现人物内心崩溃"——那是概括，不是可见证据。
+- 论点句允许点名一次抽象赌注（"体面""穷"），但必须紧跟证据，否则这句话会扩散到整段。
+
+**② 感官细节（每段 ≥1，逐镜不重复）**
+
+- 从五感里挑：触（温度/粗糙/重量）、听（材质摩擦/器具磕碰）、视（纹理/湿痕/影落点）、嗅（油/烟/霉）、本体感（重心/憋气）。
+- 优先选**只有这个空间才有的**：油灯的烟、门槛的木棱、船板缝的盐渍、锅底剩的汤。
+- 同一句细节不许出现在两镜（复用即通稿）。
+
+**③ 预算（超了就是滑回形容词堆叠）**
+
+| 项 | 上限 | 说明 |
+|---|---|---|
+| 空词 | 0 | `cinematic / atmospheric / moody / dramatic / a sense of …`、`电影感 / 氛围感 / 高级感 / 张力十足` |
+| 评价性形容词 | 每镜句 ≤1 | 且要落在可比对的具体上（"下摆湿了四指宽"） |
+| 抽象名词 | 每段 ≤2 | 有物承载才允许（论点句可占 1 个） |
+| 程度副词 | 每段 ≤1 | very / quite / extremely / 很 / 非常 / 极其 |
+| 单句长度 | 英文 ≤45 词 / 中文 ≤55 字 | 超了就拆句，不是删信息 |
+| 连续同构句 | ≤2 句 | ≥3 句同开头即改一句的起句方式 |
+
+**④ 精简空泛措辞**
+
+用可见、可听的细节替换空泛修饰。剧情、背景、对白、旁白和衔接所需的动作与状态都要写足；单条放不下时增加接续段。
+
+**⑤ 通稿句禁令**
+
+换到另一块机位板上还成立的场景句，就是通稿。判定：把"人物身后是栅栏与门洞，脚下土黄"换到反打机位，仍然成立 → 退回按该机位重写画左画右。
+
+**⑥ 机器体检**
+
+`python3 scripts/check_prose.py <项目> --strict` 查上面可量化项（空词/副词/形容词/抽象/长句/同构/论点缺失/感官密度/跨段通稿）。它不判美丑，只防滑回模板腔；**不达标改句子，不改阈值**。
 
 ## 2. 镜头与切点
 
@@ -317,7 +364,7 @@ detailed_description:
 ## 9. 时长口径（按片型）
 
 - **官方指南标注单条 4–15 秒**；需超过 15 秒时先与用户确认平台实际限制，平台只吃 15 秒就按 15 秒重切
-- **叙事片**：用户口径放宽到 **≤25 秒**，按剧情与对白自然断点切分，不追平均
+- **叙事片**：**≤15 秒**（H3 官方硬上限，4–15 秒仅支持整数，超过无法一次生成），按剧情与对白自然断点切分，不追平均
 - **竖屏短剧**：单段 **8–15 秒**（钩子密度优先），超过 15 秒按句末或动作完成处拆段；插入/续接段用 `Sxxb`
 - 单条内镜头时长不固定，按台词量 + 表演需要分配（见 `04-duration-planning.md`）
-- 单条装不下时，旁白/对白可拆到独立补拍段后期拼接；两段必须复用同一人物/场景/道具板编号与锚点，人物外形、场景光位、道具状态、机位景别与声线连续一致，补拍段标注"接续段"并写明起幅匹配主段结束状态（见 `04-duration-planning.md` 第 3.1 节）
+- 单条装不下时增加独立接续段，完整保留定稿剧情、背景、对白和旁白。接续段标注承来的动作或信息，复用人物、场景、道具的对应资产与锚点，照前段结束状态写起幅（见 `04-duration-planning.md` 第 3.1 节）。
