@@ -4,22 +4,26 @@
 
 用法:
     python3 check_prompts.py <提示词目录> [--source 原文.txt | --screenplay 00S_场景稿.md]
-                              [--max 15] [--strict]
+                              [--max 30] [--strict]
 
 可选:
-    --source  原文文件，提供后做「台词覆盖率」比对（缺一句即报错）
-    --screenplay  00S_场景稿.md，作为台词基线对账（开关=开时用；〔拆〕与（新增）单独计数）
-    --max     单条时长上限，默认 15 秒（H3 硬上限；大于 15 会被钳制）
+    --source  原文引号内容按文本与出现次数核对，顺序可随改编变化。交付时加 --require-full。
+    --screenplay  00S_场景稿.md，逐条按定稿顺序核对白、旁白及新增对白；场次与说话人由 check_cross.py 对账。
+    --max     工作流单条时长上限，默认且最多 30 秒
     --require-scene  要求每段挂 E 系列场景资产、写「本段环境」，且每一镜都点名本镜取景板并写清画左画右（默认仅告警）
-    --profile  cinematic=叙事片（禁怼脸/直视镜头，默认）/ short=竖屏短剧（允许正面近景，只禁看镜头）
+    --profile  cinematic=叙事片（默认，正面近景建议复看）/ short=竖屏短剧。两档均检查直视镜头。
     --strict  把全部 WARN 升级为失败
 
 退出码: 0 全通过 / 1 有错误 / 2 参数问题
 """
 import argparse
+from collections import Counter
 import os
 import re
 import sys
+
+from duration_limits import SEGMENT_MAX_SECONDS
+from production_voices import load as load_voices, speech_lines
 
 SECTIONS = [
     "subject_definitions",
@@ -37,8 +41,7 @@ TASK_TYPES = {
 }
 ON_AXIS_SHORT = ["looks directly at the camera", "looks into the lens", "stares into the lens",
                  "eye contact with the lens", "直视镜头", "看向镜头", "看镜头"]
-ON_AXIS_CINEMATIC = ON_AXIS_SHORT + ["faces the camera directly", "正面特写", "正对镜头", "frontal close-up"]
-PROFILE_TAXIS = {"cinematic": ON_AXIS_CINEMATIC, "short": ON_AXIS_SHORT}
+FRONTAL_CINEMATIC = ["faces the camera directly", "正面特写", "正对镜头", "frontal close-up"]
 
 
 def read(path):
@@ -60,7 +63,7 @@ def split_sections(text):
     return out, [n for _, n in hits]
 
 
-def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"):
+def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic", voices=None, voice_lang="en"):
     errs, warns = [], []
     text = read(path)
     name = os.path.basename(path)
@@ -74,15 +77,17 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
 
     # 文件名须带本段时长：Sxx_标题_NNs.txt，且与末镜收束句一致
     fn = re.search(r"_(\d+)s\.txt$", name)
+    declared = re.findall(r"镜头保持到本片\s*(\d+(?:\.\d+)?)\s*秒处结束", text) or \
+               re.findall(r"holds through to the end of the video at (\d+(?:\.\d+)?) seconds", text)
+    total = float(declared[-1]) if declared else None
     if not fn:
         errs.append("文件名缺时长秒数（须为 Sxx_标题_NNs.txt）")
-    else:
-        declared = re.findall(r"镜头保持到本片\s*(\d+(?:\.\d+)?)\s*秒处结束", text) or \
-                   re.findall(r"holds through to the end of the video at (\d+(?:\.\d+)?) seconds", text)
-        if not declared:
-            errs.append("末镜缺收束句（镜头保持到本片 X.XX 秒处结束）")
-        elif round(float(declared[-1])) != int(fn.group(1)):
-            errs.append(f"文件名秒数 {fn.group(1)}s 与收束句 {declared[-1]} 秒不一致")
+    elif total is None:
+        errs.append("末镜缺收束句（镜头保持到本片 X.XX 秒处结束）")
+    elif round(total) != int(fn.group(1)):
+        errs.append(f"文件名秒数 {fn.group(1)}s 与收束句 {declared[-1]} 秒不一致")
+    if total is not None and total > max_dur:
+        errs.append(f"本段时长 {total:g} 秒超过上限 {max_dur:g} 秒")
 
     summ = sec.get("summary", "")
     m = re.match(r"^\[([^\]]+)\]", summ)
@@ -125,6 +130,19 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
                     errs.append(f"retention 标记非法：{mm.group(1)}（<{cat} {n}>）")
 
     dd = sec.get("detailed_description", "")
+    if voices is not None:
+        local_voices, voice_numbers = {}, {}
+        for index, (prefix, lang, _) in enumerate(speech_lines(dd), 1):
+            voice = voices.identify(prefix, voice_lang)
+            sid = re.search(r"[（(](S\d+)[）)]", prefix)
+            if voice is None or not sid:
+                errs.append(f"第 {index} 条发声与项目声线不符，须有完整声线字段及同行说话人编号")
+                continue
+            if lang != voices.profiles[voice].get("language", "Chinese"):
+                errs.append(f"第 {index} 条发声语言与 {voice} 的登记不一致")
+            local = sid.group(1)
+            if local_voices.setdefault(local, voice) != voice or voice_numbers.setdefault(voice, local) != local:
+                errs.append(f"第 {index} 条发声的段内编号 {local} 与声线 {voice} 映射冲突")
     if not dd:
         errs.append("detailed_description 为空")
     else:
@@ -152,7 +170,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
                     if not re.search(NARR_SRC2, pre, re.I):
                         errs.append("这句在场景稿里是旁白，但台词行没写「An off-screen voiceover says / 画外音」——"
                                     "会被配成上一个动作角色的声音")
-                    elif not (re.search(VOICE_ATTR2, pre, re.I)
+                    elif voices is None and not (re.search(VOICE_ATTR2, pre, re.I)
                               and re.search(r"字/秒|characters per second", pre, re.I)):
                         errs.append("旁白台词行没写全声线（性别＋年龄＋音色＋语速）")
         shots = [(int(m.group(1)), m.group(2))
@@ -170,13 +188,15 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
                 errs.append(f"[Shot {num}] 切点未递增")
             if t > max_dur:
                 errs.append(f"[Shot {num}] 切点 {t:.2f}s 超过上限 {max_dur}s")
+            elif total is not None and t >= total:
+                errs.append(f"[Shot {num}] 切点 {t:.2f}s 必须早于段尾 {total:.2f}s")
             prev = t
         if not (re.search(r"holds through to the end of the video", dd)
                 or re.search(r"镜头保持到本片\s*\d+(?:\.\d+)?\s*秒", dd)):
             warns.append("末镜未写明收束句（镜头保持到本片 X 秒处结束 / holds through to the end）")
-        on_axis = PROFILE_TAXIS.get(profile, ON_AXIS_CINEMATIC)
+        framing_terms = ON_AXIS_SHORT + (FRONTAL_CINEMATIC if profile == "cinematic" else [])
         low = dd.lower()
-        for w in on_axis:
+        for w in framing_terms:
             pos = low.find(w.lower())
             if pos < 0:
                 continue
@@ -184,10 +204,10 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
             ctx = low[max(0, pos - 12):pos]
             if re.search(r"不|禁|勿|避免|无需|no |not |never|avoid|without", ctx):
                 continue
-            if profile == "short":
-                errs.append(f"出现「看镜头」措辞：{w}（竖屏短剧允许正面近景，但视线必须偏离镜头 ≥10°，绝不可看镜头）")
-            else:
-                errs.append(f"出现忌讳机位措辞：{w}（叙事片禁怼脸/直视镜头；改越肩、侧 90°/45°/侧背）")
+            if w in ON_AXIS_SHORT:
+                errs.append(f"出现「看镜头」措辞：{w}（对戏时写清视线落在谁或什么物件上）")
+                break
+            warns.append(f"叙事片正面机位建议复看：{w}。确认该景别服务表演，写清视线落点。")
             break
         # 否定式静态：H3 没有否定通道，"什么都不动"会外溢到整镜（实测见 phileiny 对照）
         NEG_STATIC = [r"什么都不(动|变)", r"谁都不动", r"一动不动", r"没有动", r"站着不动",
@@ -236,7 +256,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
     NARR_SRC = r"voiceover|inner monologue|narration|画外音|旁白|内心独白"
     VOICE_ATTR = (r"(?:男|女|少年|少女|儿童|老年|中年|孩童)[^。；，]{0,4}(?:声|音色|嗓音)"
                   r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,80}(?:voice|timbre|vocal)")
-    if re.search(NARR_SRC, dd, re.I):
+    if voices is None and re.search(NARR_SRC, dd, re.I):
         if not re.search(VOICE_ATTR, dd, re.I):
             errs.append("本段有旁白/内心独白，但通篇没写声线属性（性别＋年龄＋音色＋语速）——"
                         "模型会给任意声音，跨段性别可能不一致。中英两轨都要写全")
@@ -277,11 +297,6 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
             tm = re.search(r"At\s+(\d{2}):(\d{2})\.(\d{3})", body)
             if tm:
                 times[num] = int(tm.group(1)) * 60 + int(tm.group(2)) + int(tm.group(3)) / 1000
-        total = None
-        decl = re.findall(r"镜头保持到本片\s*(\d+(?:\.\d+)?)\s*秒处结束", text) or \
-               re.findall(r"holds through to the end of the video at (\d+(?:\.\d+)?) seconds", text)
-        if decl:
-            total = float(decl[-1])
         for num, body in full:
             start = times.get(num, 0.0)
             ends = [v for k, v in times.items() if k > num]
@@ -312,28 +327,32 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
     if music and not music.startswith("N/A"):
         warns.append("non_diegetic_music 非 N/A —— 成片可能自带配乐")
 
-    # 场景资产与场景段落：每段必须挂 E 系列场景图，并写明「本段环境」
-    if not re.search(r"E\d\d_[^\s<]*\.png", text):
+    definitions = sec.get("subject_definitions", "")
+    if not re.search(r"E\d\d_[^\s<]*\.png", definitions):
         msg = "缺场景资产引用（E 系列场景图必须写进 subject_definitions），成片背景会退回纯色影棚底"
         (errs if require_scene else warns).append(msg)
     _dd0 = sec.get("detailed_description", "")
     if ("本段环境" not in _dd0) and ("Environment for this segment" not in _dd0):
         msg = "detailed_description 缺场景段落（中文「本段环境」或英文「Environment for this segment」；须写地面材质/背景固定物/光位）"
         (errs if require_scene else warns).append(msg)
-    # 视觉论点句：环境段末尾必须有一句"从 A 变成 B + 可见证据"，固定引导语便于机器核
+    # 本段任务用固定引导语，可交代转变、延续、建立或余韵。
     if not (re.search(r"本段要让观众看见", _dd0) or re.search(r"What this segment must show", _dd0, re.I)):
-        msg = ("环境段缺视觉论点句（固定引导语「本段要让观众看见：…从 A 变成 B，证据是…」"
+        msg = ("环境段缺视觉论点句（亦称本段任务，固定引导语「本段要让观众看见：…」"
                "/「What this segment must show: …」；它不是剧情概括，见 references/09-prose-craft.md 第 4 节）")
         (errs if require_scene else warns).append(msg)
 
     # 每镜是否点名本镜取景板（口径 A：正文写 <Subject N>，不写文件名），
     # 且该 Subject 确实在本段被定义为场景条目
-    declared = set(re.findall(r"E\d\d_[^\s<（(]*?\.png", text))
     scene_subj = set()
-    for ln in sec.get("subject_definitions", "").split("\n"):
-        sm = re.search(r"<Subject\s+(\d+)>", ln)
-        if sm and (re.search(r"E\d\d_[^\s<（(]*?\.png", ln) or "是场景" in ln):
+    for ln in definitions.splitlines():
+        sm = re.match(r"\s*<Subject\s+(\d+)>", ln)
+        if sm and re.search(r"E\d\d_[^\s<（(]*?\.png", ln):
             scene_subj.add(sm.group(1))
+    body_sections = (sec.get(section, "") for section in SECTIONS if section != "subject_definitions")
+    body_files = sorted(set(re.findall(r"[AEP]\d\d_[^\s<（(]*?\.png", "\n".join(body_sections))))
+    if body_files:
+        (errs if require_scene else warns).append(
+            "正文重复写了参考图文件名，改用已定义的 <Subject N>：%s" % "、".join(body_files))
     dd_text = sec.get("detailed_description", "")
     marks = list(re.finditer(r"\[Shot\s+(\d+)\]", dd_text))
     shot_bodies = []
@@ -341,25 +360,26 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
         end = marks[k + 1].start() if k + 1 < len(marks) else len(dd_text)
         shot_bodies.append((int(mk.group(1)), dd_text[mk.end():end]))
     for num, body in shot_bodies:
-        m = re.search(r"(?:本镜场景取|Plate for this shot:)\s*(?:<Subject\s+(\d+)>|(E\d\d_[^\s<（(]*?\.png))", body)
+        m = re.search(r"(?:本镜场景取|Plate for this shot[:：])\s*<Subject\s+(\d+)>", body, re.I)
         if not m:
             msg = (f"[Shot {num}] 未点名本镜取景板（应写「本镜场景取 <Subject N>（Exx 板）：机位…；"
                    f"画面左…；画面右…；脚下…；光位…」）")
             (errs if require_scene else warns).append(msg)
             continue
-        if m.group(1):
-            if m.group(1) not in scene_subj:
-                (errs if require_scene else warns).append(
-                    f"[Shot {num}] 点名的 <Subject {m.group(1)}> 未在本段被定义为场景条目（E 系列）")
-        else:
-            plate = m.group(2)
-            if plate not in declared:
-                (errs if require_scene else warns).append(
-                    f"[Shot {num}] 点名的取景板 {plate} 未作为场景 Subject 定义在本段")
-        # 画左画右是否写全
-        if not (re.search(r"画面左", body) or re.search(r"left of frame", body)):
+        if m.group(1) not in scene_subj:
             (errs if require_scene else warns).append(
-                f"[Shot {num}] 场景句缺「画面左侧/右侧」取景关系，等于没写机位视角")
+                f"[Shot {num}] 点名的 <Subject {m.group(1)}> 未在本段被定义为场景条目（E 系列）")
+        visual = re.sub(r"<d>.*?</d>", "", body, flags=re.S)
+        for side, cn_side in (("left", "左"), ("right", "右")):
+            framing = (rf"画(?:面)?{cn_side}|镜头{cn_side}侧|\b(?:frame|screen)[- ]{side}\b"
+                       rf"|\b{side} of (?:the )?frame\b|\b(?:at|on|to) (?:the )?{side}\b"
+                       rf"|\b{side}[- ](?:side|edge|margin|rail|rear|foreground|background|half|corner|third)\b"
+                       rf"|\b(?:upper|lower|back|front) {side}\b|\b(?:from (?:the )?)?{side}\s*[:：.,]"
+                       rf"|\bthe {side} (?:door(?:way)?|window|casement|recess|lane|wall|rail|panel|shelf|aisle)\b"
+                       rf"|(?:^|[，、；;。])\s*{cn_side}(?!手|脚|腿|臂|眼|肩|拇|掌|肘|袖|膝)[\u4e00-\u9fff:]")
+            if not re.search(framing, visual, re.I):
+                (errs if require_scene else warns).append(
+                    f"[Shot {num}] 场景句缺「画面{cn_side}侧」取景关系")
 
     # 口径 A：正文（各镜）里除帧锚点外不应再出现 <Picture N>
     for num, body in shot_bodies:
@@ -373,7 +393,7 @@ def check_file(path, max_dur, require_scene=False, rate=5.0, profile="cinematic"
     return name, errs, warns, sec, pngs
 
 
-def pair_check(dir_a, dir_b):
+def pair_check(dir_a, dir_b, voices=None, lang_a="en"):
     """双轨比对：同一份数据渲染的两条轨，关键信息必须逐项一致。
     抓的是"一侧有、另一侧丢了"这类差异——数据没错、渲染或手改出错。"""
     fa = {f for f in os.listdir(dir_a) if f.endswith(".txt") and re.search(r"S\d+", f)}
@@ -384,7 +404,7 @@ def pair_check(dir_a, dir_b):
     for f in sorted(fb - fa):
         errs.append(f"{f} 只存在于 {os.path.basename(dir_b)}/，另一轨缺失")
 
-    def digest(path):
+    def digest(path, lang):
         t = read(path)
         dd = t.split("detailed_description:")[1] if "detailed_description:" in t else t
         dd = dd.split("overall_soundscape:")[0]
@@ -395,10 +415,12 @@ def pair_check(dir_a, dir_b):
         voice = bool(re.search(
             r"(?:男|女|少年|少女|老年|中年)[^。；，]{0,4}(?:声|音色|嗓音)"
             r"|(?:male|female|boy|girl|man|woman|adolescent|child|teenage)[^.]{0,80}(?:voice|timbre|vocal)", dd, re.I))
-        return dict(spk=spk, shots=len(shots), dlg=[clean(d) for d in dlg], voice=voice)
+        voice_ids = [voices.identify(prefix, lang) for prefix, _, _ in speech_lines(dd)] if voices is not None else None
+        return dict(spk=spk, shots=len(shots), dlg=[clean(d) for d in dlg], voice=voice, voice_ids=voice_ids)
 
     for f in sorted(fa & fb):
-        A, B = digest(os.path.join(dir_a, f)), digest(os.path.join(dir_b, f))
+        A = digest(os.path.join(dir_a, f), lang_a)
+        B = digest(os.path.join(dir_b, f), "en" if lang_a == "cn" else "cn")
         if A["shots"] != B["shots"]:
             errs.append(f"{f} 镜数不一致：{A['shots']} vs {B['shots']}")
         if A["spk"] != B["spk"]:
@@ -411,7 +433,9 @@ def pair_check(dir_a, dir_b):
                 if da != db:
                     errs.append(f"{f} 第 {i} 条台词正文不一致（原文必须逐字照抄，两轨相同）："
                                 f"{da[:24]}… vs {db[:24]}…")
-        if A["voice"] != B["voice"]:
+        if voices is not None and (A["voice_ids"] != B["voice_ids"] or None in A["voice_ids"]):
+            errs.append(f"{f} 双轨逐句声线不一致或声线字段未登记：{A['voice_ids']} vs {B['voice_ids']}")
+        if voices is None and A["voice"] != B["voice"]:
             na, nb = os.path.basename(dir_a.rstrip("/")), os.path.basename(dir_b.rstrip("/"))
             has, lost = (na, nb) if A["voice"] else (nb, na)
             errs.append(f"{f} 声线属性只在 {has}/ 出现，{lost}/ 里缺失——"
@@ -431,25 +455,25 @@ def raw_lines_of(path):
 
 
 def parse_screenplay(path):
-    """解析 00S_场景稿.md，返回 (台词单元, 新增条数, 拆句处数, 旁白条数, 疑似动作行)。
-
-    规则：`名字：台词` 是对白；行末 `（新增）` 计入新增、不进覆盖率；
-    行首 `〔拆〕` 计入拆句、但片段仍要求出现在提示词里；`（旁白·N1）正文` 计入旁白。
-    """
-    text = read(path)
+    """返回定稿发声条目（场号、说话人、正文）以及新增、拆句、旁白和疑似动作行统计。"""
     units, added, splits, narr, suspects = [], 0, 0, 0, []
-    for raw in text.split("\n"):
+    scene = None
+    for raw in read(path).splitlines():
         line = raw.strip()
+        heading = re.match(r"^##\s*场\s*(\d+)\s*[｜|]", line)
+        if heading:
+            scene = heading.group(1)
+            continue
         if not line or line.startswith(("#", ">", "|")):
             continue
         if "<" in line and ">" in line:  # 模板占位行（<人物甲>：<台词>），不算台词
             continue
-        m = re.match(r"^（(?:旁白|转旁白)[^）]*）(.*)$", line)
+        m = re.match(r"^（(?:转)?(旁白[^）]*)）(.*)$", line)
         if m:
-            txt = m.group(1).strip()
+            txt = re.sub(r"^〔拆〕\s*", "", m.group(2).strip())
             if txt:
                 narr += 1
-                units.append(txt)
+                units.append((scene, m.group(1), txt))
             continue
         if line.startswith("（"):
             continue
@@ -469,14 +493,13 @@ def parse_screenplay(path):
             txt = txt.replace("〔拆〕", "").strip()
         if is_added:
             added += 1
-            continue
         if txt:
-            units.append(txt)
+            units.append((scene, spk, txt))
     return units, added, splits, narr, suspects
 
 
 def _norm(t):
-    return re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", t)
+    return "".join(char for char in t if char.isalnum())
 
 
 def read_switch(project_dir):
@@ -498,7 +521,8 @@ def main():
     ap.add_argument("--source", default=None)
     ap.add_argument("--screenplay", default=None, metavar="FILE",
                     help="00S_场景稿.md：以场景稿为台词基线对账；〔拆〕片段仍要求出现，（新增）单独计数")
-    ap.add_argument("--max", type=float, default=15.0)
+    ap.add_argument("--max", type=float, default=SEGMENT_MAX_SECONDS,
+                    help=f"单条时长上限（秒），默认且最多 {SEGMENT_MAX_SECONDS}")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--require-full", action="store_true",
                     help="要求台词 100%% 覆盖；默认允许阶段性缺口（仅告警）")
@@ -511,12 +535,27 @@ def main():
     ap.add_argument("--assets", default=None,
                     help="素材目录，默认提示词目录同级的 assets/；用于对账引用的 PNG 是否真实存在")
     ap.add_argument("--profile", choices=["cinematic", "short"], default="cinematic",
-                    help="片型：cinematic=叙事片（默认，禁怼脸/直视）/ short=竖屏短剧（只禁看镜头）")
+                    help="片型：cinematic=叙事片（默认，正面近景建议复看）/ short=竖屏短剧。两档均检查直视镜头。")
     a = ap.parse_args()
-    if a.max > 15.0:
-        print("（提示）H3 单条上限 15 秒，--max %.1f 已按 15 秒执行。" % a.max)
-        a.max = 15.0
+    if not a.max > 0:
+        ap.error("--max 须为正数")
+    if a.max > SEGMENT_MAX_SECONDS:
+        print(f"（提示）工作流单条上限 {SEGMENT_MAX_SECONDS} 秒，--max {a.max:g} 已按 {SEGMENT_MAX_SECONDS} 秒执行。")
+        a.max = SEGMENT_MAX_SECONDS
+    project = os.path.dirname(os.path.abspath(a.dir))
+    try:
+        voices = load_voices(project)
+    except (OSError, ValueError) as exc:
+        print(f"项目声线表无效：{exc}")
+        return 2
+    voice_lang = "cn" if os.path.basename(os.path.normpath(a.dir)) == "prompts_cn" else "en"
+    if not a.screenplay and not a.source and read_switch(project) == "on":
+        nearby = os.path.join(project, "00S_场景稿.md")
+        if os.path.isfile(nearby):
+            a.screenplay = nearby
+            print("自动台词基线：00S_场景稿.md")
     global NARR_TEXTS
+    NARR_TEXTS = ()
     if a.screenplay and os.path.isfile(a.screenplay):
         NARR_TEXTS = tuple(
             m.group(1).strip()
@@ -527,8 +566,12 @@ def main():
     if not os.path.isdir(a.dir):
         print("目录不存在:", a.dir)
         return 2
-    files = sorted(f for f in os.listdir(a.dir) if f.endswith(".txt") and not f.startswith("_"))
-    files = [f for f in files if re.search(r"S\d+", f)]
+    files = [f for f in os.listdir(a.dir) if f.endswith(".txt") and not f.startswith("_")]
+    def segment_key(name):
+        match = re.search(r"S(\d+)([a-z]?)", name, re.I)
+        return int(match.group(1)), match.group(2).lower(), name
+
+    files = sorted((f for f in files if re.search(r"S\d+", f)), key=segment_key)
     if not files:
         print("未找到提示词文件（文件名需含 S01 这类编号）")
         return 2
@@ -544,7 +587,7 @@ def main():
     recs = []
     for f in files:
         name, errs, warns, sec, pngs = check_file(os.path.join(a.dir, f), a.max, a.require_scene,
-                                                  a.rate, a.profile)
+                                                  a.rate, a.profile, voices, voice_lang)
         for p in pngs:
             asset_refs.setdefault(p, []).append(name)
         dialogues.append("".join(re.findall(r"<d>.*?\[[^\]]*\](.*?)</d>", sec.get("detailed_description", ""), re.S)))
@@ -577,7 +620,7 @@ def main():
 
     joined = _norm("".join(dialogues))
 
-    def report(label, units, extra="", raw=""):
+    def report(label, units, extra="", raw="", ordered=False):
         """对账一组台词单元，返回未覆盖数与覆盖条数。"""
         nonlocal all_err, all_warn
         if not units:
@@ -589,7 +632,23 @@ def main():
                 all_warn += 1
                 print("        WARN 基线 0 条：确认它是不是还没写台词（空基线会让覆盖率假绿）")
             return []
-        miss = [u for u in units if _norm(u) not in joined]
+        miss = []
+        if ordered:
+            cursor = 0
+            for unit in units:
+                sentence = _norm(unit)
+                start = joined.find(sentence, cursor)
+                if start < 0:
+                    miss.append(unit)
+                else:
+                    cursor = start + len(sentence)
+        else:
+            seen = Counter()
+            for unit in units:
+                sentence = _norm(unit)
+                seen[sentence] += 1
+                if sentence and seen[sentence] > joined.count(sentence):
+                    miss.append(unit)
         cover = 100.0 * (len(units) - len(miss)) / len(units) if units else 100.0
         print(f"\n台词对账（基线：{label}）：{len(units)} 条 ｜ 已覆盖 {len(units) - len(miss)} 条"
               f" ｜ 覆盖率 {cover:.1f}%{extra}")
@@ -611,10 +670,7 @@ def main():
         proj = os.path.dirname(os.path.abspath(a.dir))
         near = os.path.join(proj, "00S_场景稿.md")
         sw = read_switch(proj)
-        if sw == "on" and os.path.isfile(near):
-            a.screenplay = near
-            print("\n自动台词基线：00_改编蓝图.md 记「改编开关：开」，改用 00S_场景稿.md 对账")
-        elif os.path.isfile(near):
+        if os.path.isfile(near):
             print("\n提示：项目里有 00S_场景稿.md（蓝图开关为 %s），如需对场景稿请显式加 --screenplay"
                   % (sw or "未记录"))
         bp = os.path.join(proj, "00_改编蓝图.md")
@@ -633,19 +689,15 @@ def main():
         except OSError as e:
             print("场景稿读取失败:", e)
             return 2
-        NARR_TEXTS = tuple(
-            m.group(1).strip()
-            for m in (re.match(r"^（(?:旁白|转旁白)[^）]*）(.*)$", ln.strip())
-                      for ln in raw_lines_of(a.screenplay))
-            if m and m.group(1).strip())
-        extra = f" ｜ 拆句 {splits} 处 ｜ 新增 {added} 条（不计入） ｜ 旁白 {narr} 条"
+        extra = f" ｜ 拆句 {splits} 处 ｜ 新增 {added} 条（计入定稿覆盖） ｜ 旁白 {narr} 条"
         raw_scene = read(a.screenplay)
         if suspects:
             print("        （提示）%d 行疑似动作行带冒号、未计为台词，例如：%s"
                   % (len(suspects), suspects[0]))
-        miss = report(os.path.basename(a.screenplay), units, extra, raw=raw_scene)
+        miss = report(os.path.basename(a.screenplay), [words for _, _, words in units if _norm(words)],
+                      extra, raw=raw_scene, ordered=True)
         if added:
-            print(f"        （新增对白 {added} 条：交付说明里要报给用户；它们不承载原著没有的事实判断）")
+            print(f"        （定稿新增对白 {added} 条：完整保留，并在交付说明里报给用户）")
         settle(miss, a.require_full)
     elif a.source:
         try:
@@ -663,7 +715,7 @@ def main():
             print("\n双轨比对失败：目录不存在", a.pair)
             all_err += 1
         else:
-            pe = pair_check(a.dir, a.pair)
+            pe = pair_check(a.dir, a.pair, voices, voice_lang)
             print(f"\n双轨比对（{os.path.basename(a.dir)} ↔ {os.path.basename(a.pair)}）："
                   + ("一致" if not pe else f"{len(pe)} 处不一致"))
             for e in pe:

@@ -14,7 +14,9 @@
 """
 
 import argparse
+import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -81,8 +83,12 @@ CASES = [
           ("and pushes it with two fingers", "and pushes it with two fingers, the corner of his mouth tightening")], "warn"),
     case("旁白没写声线属性", "通篇没写声线属性",
          [("Plate for this shot:", "The voiceover says it again. Plate for this shot:")], "error"),
-    case("叙事片正面机位报错（禁怼脸）", "叙事片禁怼脸",
-         [("Static medium, 45 degrees off axis:", "Static medium, faces the camera directly:")], "error"),
+    case("叙事片正面机位作为复看提示", "叙事片正面机位建议复看",
+         [("Static medium, 45 degrees off axis:", "Static medium, faces the camera directly:")], "warn"),
+    case("画左成立仍须有画右", "场景句缺「画面右侧」",
+         [("right of frame the inner doorway", "the inner doorway is behind the table")], "error"),
+    case("正文只用场景 Subject", "正文重复写了参考图文件名",
+         [("Plate for this shot: <Subject 2> (E01 plate)", "Plate for this shot: <Subject 2> (E01_家中客饭厅.png)")], "error"),
     case("竖屏短剧正面机位放行", "error=0", [("Static medium, 45 degrees off axis:",
                                         "Static medium, faces the camera directly:")], "any", "short"),
     case("竖屏短剧看镜头仍报错", "看镜头", [("Static medium, 45 degrees off axis:",
@@ -110,7 +116,7 @@ def run_case(c, workdir):
         text = text.replace(old, new, 1)
     with open(os.path.join(d, "S01_测试_8s.txt"), "w", encoding="utf-8") as f:
         f.write(text)
-    r = subprocess.run([sys.executable, CHECKER, d, "--max", "15", "--require-scene",
+    r = subprocess.run([sys.executable, CHECKER, d, "--require-scene",
                         "--profile", c.get("profile", "cinematic")],
                        capture_output=True, text=True)
     out = r.stdout + r.stderr
@@ -238,12 +244,13 @@ LENS_CASES = [
     lens_case("03 十二列（含说话人）可读", 0, "2 镜", LENS_12),
     lens_case("大景别认修饰语（全景（俯））", 0, "大景别", LENS_2SC, extra=["--exempt", "2"]),
     lens_case("豁免场号真生效", 0, "豁免", LENS_2SC, extra=["--exempt", "2"]),
-    lens_case("没豁免就报短切不足", 1, "每场", LENS_2SC),
+    lens_case("短切不足默认建议复看", 0, "建议复看", LENS_2SC),
+    lens_case("显式配额模式才判短切不足", 1, "每场", LENS_2SC, extra=["--strict-quotas"]),
     lens_case("03 九列旧表兼容", 0, "2 镜", LENS_9),
-    lens_case("竖屏短剧每场需 2 记短切", 1, "每场 ≥2", LENS_11, "short"),
+    lens_case("严格竖屏配额每场核两记短切", 1, "每场 ≥2", LENS_11, "short", extra=["--strict-quotas"]),
     lens_case("无表头拒收（不猜列）", 2, "表头", LENS_NOHEAD),
     lens_case("呼吸配额：一处 4 秒空当放行", 0, "纯视听呼吸", LENS_BREATH_OK, extra=["--breath", "4.0"]),
-    lens_case("呼吸配额：全是对白要报", 1, "纯视听呼吸", LENS_BREATH_BAD, extra=["--breath", "4.0"]),
+    lens_case("呼吸统计：全是对白仅提示", 0, "建议复看", LENS_BREATH_BAD, extra=["--breath", "4.0"]),
 ]
 
 
@@ -383,8 +390,11 @@ SCENE_CASES = [
          expect="覆盖率 100.0%", rc=0, full=False),
     dict(name="场景稿缺一句报待补", scene="## 场 1｜起居室｜内景·夜｜父亲\n\n父亲：交了。\n母亲：这件还能再穿三年。\n",
          expect="待补", rc=1, full=True),
-    dict(name="新增对白不计入覆盖", scene="## 场 1｜起居室｜内景·夜｜父亲\n\n父亲（新增）：来了。\n",
-         expect="新增 1 条（不计入）", rc=0, full=False),
+    dict(name="定稿新增对白同样必须覆盖", scene="## 场 1｜起居室｜内景·夜｜父亲\n\n父亲（新增）：来了。\n",
+         expect="待补", rc=1, full=True),
+    dict(name="同句在两场出现两次必须逐次覆盖",
+         scene="## 场 1｜起居室｜内景·夜｜父亲\n父亲：交了。\n\n## 场 2｜栈桥｜外景·日｜父亲\n父亲：交了。\n",
+         expect="覆盖率 50.0%", rc=1, full=True),
     dict(name="拆句片段仍须出现", scene="## 场 1｜起居室｜内景·夜｜父亲\n\n父亲：〔拆〕半个月的工钱。\n",
          expect="待补", rc=1, full=True),
     dict(name="场景稿还是模板要拦", scene="## 场 1｜<地点>｜<内/外景·时间>｜<在场人物>\n\n<人物甲>：<原文台词，逐字>\n",
@@ -438,7 +448,16 @@ TOOL_CASES = [
          rc=0, txt=["--table", "节奏版"]),
     dict(name="节拍表两列/小数都能跑", tool=PLANNER,
          args=["--profile", "short"], src="台\t你竟敢咬人\n动\t2.5\t狗窜出\n",
-         rc=0, txt=["上限 15s", "共 **1** 条"]),
+         rc=0, txt=["上限 30s", "共 **1** 条"]),
+    dict(name="两组节拍刚好 30 秒可同段", tool=PLANNER,
+         args=["--profile", "cinematic"], src="动\t14\t进院\n动\t16\t在门边停住\n",
+         rc=0, txt=["上限 30s", "共 **1** 条", "30.0s"]),
+    dict(name="31 秒的可分节拍须分段", tool=PLANNER,
+         args=["--profile", "short"], src="动\t15\t进院\n动\t16\t在门边停住\n",
+         rc=0, txt=["上限 30s", "共 **2** 条"]),
+    dict(name="不可分的 31 秒单节拍报超限", tool=PLANNER,
+         args=["--max", "40"], src="动\t31\t连续走位\n",
+         rc=1, txt=["按 30 秒执行", "超过单条时长上限"]),
     dict(name="节拍表非数字第二列要拦", tool=PLANNER, args=[], src="台\t仨\t台词\n",
          rc=1, txt=["不是数字"]),
 ]
@@ -538,8 +557,12 @@ def run_init_case(c, workdir):
     if r.returncode != 0:
         return False, "脚手架退出码 %d" % r.returncode, out
     base02 = open(os.path.join(d, "02_视觉基准.md"), encoding="utf-8").read()
-    if "参数卡" not in base02 or "光比" not in base02:
-        return False, "02 模板缺参数卡（光比/色温/…）", base02[:300]
+    stage02c = Path(d, "02C_导演工作台本.md").read_text(encoding="utf-8")
+    voices = json.loads(Path(d, "_build", "voices.json").read_text(encoding="utf-8"))
+    if "摄影风格与适用场景" not in base02 or "场景坐标及高度" not in stage02c:
+        return False, "模板缺摄影风格或场景光位", base02[:300]
+    if voices != {"profiles": {}, "speakers": {}}:
+        return False, "新项目缺声线注册表", str(voices)
     exists = os.path.isfile(os.path.join(d, "00S_场景稿.md"))
     if exists != c["expect_file"]:
         return False, "00S 存在性不符（实际 %s）" % exists, out
@@ -588,6 +611,7 @@ R03 = """# 03 导演分镜表 · 推表
 
 ### S02 · 沉默（9 秒）
 
+**段间衔接**：声音桥，钟声先入 0.3 秒。
 **视觉论点**：本段要让观众看见：沉默从"尴尬"变成"默认"，证据是钟摆响过两声他仍没有起身。
 
 | # | 景别 | 机位 | 角色与场景资产编号 | 起始位置 | 动作 | 对白 | 预计时长 | 结束状态 | 相对前镜新增 | 转出 |
@@ -641,6 +665,50 @@ def mk_render_project(workdir, name="render"):
     return d
 
 
+def run_duration_boundary_case(workdir):
+    project = Path(mk_render_project(workdir, "duration_boundary"))
+    board = project / "03_导演分镜表.md"
+    source = board.read_text(encoding="utf-8")
+    board.write_text(source.replace("推表（6 秒）", "推表（30 秒）").replace(
+        "| 4s | 表在桌上", "| 28s | 表在桌上"), encoding="utf-8")
+    render = [sys.executable, RENDER, str(project), "--prompts"]
+    result = subprocess.run(render, capture_output=True, text=True)
+    prompt_dir = project / "prompts"
+    file30 = prompt_dir / "S01_推表_30s.txt"
+    if result.returncode or not file30.is_file():
+        return False, "30 秒没有作为单条提示词交付", result.stdout + result.stderr
+    timeline = (project / "05_时间轴骨架.md").read_text(encoding="utf-8")
+    if "| S01 | 30.0 秒 | +0.0 秒 | OK |" not in timeline:
+        return False, "时间轴未把 30 秒标为上限内", timeline
+
+    check = [sys.executable, CHECKER, str(prompt_dir), "--require-scene"]
+    result = subprocess.run(check, capture_output=True, text=True)
+    if result.returncode:
+        return False, "默认校验拦截了 30 秒提示词", result.stdout + result.stderr
+    lower_limit = subprocess.run(check + ["--max", "20"], capture_output=True, text=True)
+    if lower_limit.returncode != 1 or "本段时长 30 秒超过上限 20 秒" not in lower_limit.stdout:
+        return False, "显式指定更短上限没有生效", lower_limit.stdout + lower_limit.stderr
+
+    # 切点仍小于 30 秒，校验器必须按末镜收束句拦住 31 秒。
+    file31 = prompt_dir / "S01_推表_31s.txt"
+    file31.write_text(file30.read_text(encoding="utf-8").replace(
+        "镜头保持到本片 30.00 秒处结束", "镜头保持到本片 31.00 秒处结束"), encoding="utf-8")
+    result = subprocess.run(check + ["--max", "40"], capture_output=True, text=True)
+    if result.returncode != 1 or "本段时长 31 秒超过上限 30 秒" not in result.stdout:
+        return False, "校验器没有按实际段尾拦截 31 秒", result.stdout + result.stderr
+    file31.unlink()
+
+    board.write_text(source.replace("推表（6 秒）", "推表（31 秒）").replace(
+        "| 4s | 表在桌上", "| 29s | 表在桌上"), encoding="utf-8")
+    result = subprocess.run(render, capture_output=True, text=True)
+    if result.returncode != 1 or file31.exists() or "超过 30 秒上限" not in result.stderr:
+        return False, "渲染器未拦住 31 秒的分镜", result.stdout + result.stderr
+    result = subprocess.run([sys.executable, CROSS, str(project)], capture_output=True, text=True)
+    if result.returncode != 1 or "S01 实际时长 31 秒超过上限 30 秒" not in result.stdout:
+        return False, "跨层核对未拦住 31 秒的分镜", result.stdout + result.stderr
+    return True, "", result.stdout
+
+
 def run_render_case(workdir):
     d = mk_render_project(workdir)
     out = ""
@@ -655,11 +723,13 @@ def run_render_case(workdir):
     d05 = open(os.path.join(d, "05_时间轴骨架.md"), encoding="utf-8").read()
     if "〔S01 · 推表〕（6.0 秒 / 2 镜）" not in d04:
         return False, "04 的段标/时长/镜数不对", d04[:400]
-    if "总长 6.00 秒" not in d05 and "15.00" not in d05:
+    if "总长 15.00 秒" not in d05:
         return False, "05 没有总长", d05[:400]
+    if "承接方式与线索" not in d05 or "声音桥，钟声先入 0.3 秒。" not in d05:
+        return False, "05 没有把 03 的段间声桥带进交接表", d05
     # 生成出来的提示词必须能过 --require-scene
     rc = subprocess.run([sys.executable, CHECKER, os.path.join(d, "prompts"),
-                         "--require-scene", "--max", "15"], capture_output=True, text=True)
+                         "--require-scene"], capture_output=True, text=True)
     out += rc.stdout + rc.stderr
     if rc.returncode != 0:
         return False, "机器渲染出来的提示词过不了 check_prompts", rc.stdout
@@ -668,6 +738,30 @@ def run_render_case(workdir):
     out += cr.stdout + cr.stderr
     if cr.returncode != 0:
         return False, "刚渲染完跨层核对就该 PASS", cr.stdout
+    prompt_path = os.path.join(d, "prompts", prom)
+    with open(prompt_path, encoding="utf-8") as f:
+        prompt_text = f.read()
+    with open(prompt_path, "w", encoding="utf-8") as f:
+        f.write(prompt_text.replace("<Subject 1> says, (S1)", "An off-screen voiceover says, (S1)"))
+    bad_voice = subprocess.run([sys.executable, CROSS, d], capture_output=True, text=True)
+    if bad_voice.returncode != 1 or "说话人不一致" not in bad_voice.stdout:
+        return False, "提示词逐镜声源错误应被拦截", bad_voice.stdout
+    with open(prompt_path, "w", encoding="utf-8") as f:
+        f.write(prompt_text)
+
+    screenplay = os.path.join(d, "00S_场景稿.md")
+    with open(screenplay, "w", encoding="utf-8") as f:
+        f.write("## 场 1｜办公室｜内景·日｜父亲、女儿\n父亲：这块表，你留着。\n女儿：我不要。\n")
+    cr = subprocess.run([sys.executable, CROSS, d], capture_output=True, text=True)
+    if cr.returncode != 0:
+        return False, "正确拆镜和说话人应通过 00S 对账", cr.stdout
+    with open(screenplay, "w", encoding="utf-8") as f:
+        f.write("## 场 1｜办公室｜内景·日｜父亲、女儿\n女儿：这块表，你留着。\n女儿：我不要。\n")
+    cr = subprocess.run([sys.executable, CROSS, d], capture_output=True, text=True)
+    if cr.returncode != 1 or "说话人不一致" not in cr.stdout:
+        return False, "台词相同而说话人错配应被拦截", cr.stdout
+    os.remove(screenplay)
+
     # 改 03 不重渲染：必须抓到
     with open(os.path.join(d, "03_导演分镜表.md"), encoding="utf-8") as f:
         t = f.read()
@@ -746,6 +840,84 @@ shots:
 1: {{A01}} sits down. 本镜场景取 {{E01}}（E01 板）：机位在门口朝西；画面左侧是书架，右侧是窗；脚下木地板。 He says in a flat middle-aged male voice,
 2: A still frame of {{A01}} looking out of the window. 本镜场景取 {{E01}}（E01 板）：机位在桌侧；画面左侧是窗，右侧是门；脚下木地板。 Narration in this segment is the boy narrator's: Joseph, sixteen, a clear adolescent male voice, unhurried. The boy narrator's voiceover says: (S2)
 """
+
+
+def run_versioned_delivery_case(workdir):
+    project = Path(mk_render_project(workdir, "delivery"))
+    board_path = project / "03_导演分镜表.md"
+    board_text = (board_path.read_text()
+                  .replace("父亲：这块表，你留着。", "旁白·N1：这块表，你留着。")
+                  .replace("女儿：我不要。", "旁白·N2：我不要。"))
+    for title, task in (("推表", "父亲把表推到桌上。"), ("沉默", "人物继续等着，没有收回怀表。")):
+        board_text = re.sub(rf"(### S\d+ · {title}[^\n]*\n)",
+                            rf"\1\n**戏剧节拍**：B01\n**本段任务**：{task}\n", board_text)
+    board_path.write_text(board_text, encoding="utf-8")
+    (project / "_build" / "cn").mkdir()
+    for sid in ("S01", "S02"):
+        (project / "_build" / "cn" / f"{sid}.txt").write_text(
+            (project / "_build" / "en" / f"{sid}.txt").read_text(), encoding="utf-8"
+        )
+    voice_profiles = {
+        "V01": {"name": {"en": "Father", "cn": "父亲"}, "sex": "male",
+                "age": {"en": "fifty years old", "cn": "五十岁"},
+                "timbre": {"en": "low and steady", "cn": "中低而平稳"}, "rate": 4.4},
+        "V02": {"name": {"en": "Daughter", "cn": "女儿"}, "sex": "female",
+                "age": {"en": "seventeen years old", "cn": "十七岁"},
+                "timbre": {"en": "clear and quiet", "cn": "清亮轻缓"}, "rate": 4.1},
+    }
+    voices = project / "_build" / "voices.json"
+    voices.write_text(json.dumps({"profiles": voice_profiles,
+                                  "speakers": {"旁白·N1": "V01", "旁白·N2": "V02"}}), encoding="utf-8")
+    manifest = os.path.join(HERE, "reference_manifest.py")
+
+    def run(script, *args):
+        result = subprocess.run([sys.executable, script, *map(str, args)], capture_output=True, text=True)
+        return result.returncode, result.stdout + result.stderr
+
+    for script, args in (
+        (RENDER, (project, "--prompts")),
+        (CHECKER, (project / "prompts", "--pair", project / "prompts_cn", "--require-scene")),
+        (ANIMATIC, (project, "--preview")),
+        (CROSS, (project,)),
+        (manifest, (project, "--write")),
+        (manifest, (project,)),
+    ):
+        code, out = run(script, *args)
+        if code:
+            return False, "交付基线未通过：" + os.path.basename(script), out
+
+    english = next((project / "prompts").glob("S01*.txt"))
+    first = english.read_text()
+    if "(S1) <d>[Chinese] 这块表" not in first or "(S2) <d>[Chinese] 我不要" not in first:
+        return False, "两个人的旁白合并成了同一声线", first
+    if (project / "05_时间轴骨架.md").read_text().count("B01") != 2:
+        return False, "跨段共用的戏剧节拍没有传到时间轴", ""
+    if "What this segment must show: 父亲把表推到桌上" not in first:
+        return False, "渲染器没有采用新的本段任务字段", first
+    preview = (project / "animatic.html").read_text()
+    if "id=\"timeline\"" not in preview or "这块表" not in preview or "E01_" not in preview:
+        return False, "可播放粗剪缺少静帧或字幕", ""
+
+    other = project / "prompts_cn" / english.name
+    valid = other.read_text()
+    other.write_text(valid.replace("4.1 字/秒", "9 字/秒"), encoding="utf-8")
+    code, out = run(CHECKER, project / "prompts", "--pair", project / "prompts_cn")
+    if code != 1 or "双轨逐句声线不一致" not in out:
+        return False, "双轨声线参数改了却未被发现", out
+    other.write_text(valid, encoding="utf-8")
+
+    (project / "assets" / "E01_办公室.png").write_bytes(b"new version under the same name")
+    code, out = run(manifest, project)
+    if code != 1 or "同名素材已换版" not in out:
+        return False, "同名参考图换版未被发现", out
+
+    timing = project / "06_animatic.md"
+    timing.write_text(timing.read_text().replace("0.000–4.000s", "0.000–3.000s")
+                      .replace("4.000–6.000s", "3.000–6.000s"), encoding="utf-8")
+    code, out = run(CROSS, project)
+    if code != 1 or "06 S01-1 的起止" not in out:
+        return False, "镜数和总长不变时错位切点未被发现", out
+    return True, "", out
 
 
 def run_claim_case(workdir):
@@ -858,8 +1030,8 @@ def run_profile_case(workdir):
     if r.returncode != 2 or "缺少 02_视觉基准.md" not in r.stdout:
         return False, "缺 02 时没拒绝", r.stdout
 
-    for body, cap, word in (("| 画幅 | 9:16 竖屏（短剧 short） |\n", "15 秒", "短剧"),
-                            ("| 画幅 | 16:9 横屏（叙事片 cinematic） |\n", "15 秒", "叙事片")):
+    for body, cap, word in (("| 画幅 | 9:16 竖屏（短剧 short） |\n", "30 秒", "短剧"),
+                            ("| 画幅 | 16:9 横屏（叙事片 cinematic） |\n", "30 秒", "叙事片")):
         with open(base, "w", encoding="utf-8") as f:
             f.write("# 02\n\n" + body)
         r = subprocess.run([sys.executable, RENDER, d], capture_output=True, text=True)
@@ -901,7 +1073,7 @@ def main():
         os.makedirs(adir, exist_ok=True)
         for png in ("A02_菲利普_四视图.png", "E01_家中客饭厅.png"):
             open(os.path.join(adir, png), "w").close()
-        r = subprocess.run([sys.executable, CHECKER, base_dir, "--max", "15", "--require-scene",
+        r = subprocess.run([sys.executable, CHECKER, base_dir, "--require-scene",
                             "--strict", "--assets", adir], capture_output=True, text=True)
         ok = "合计 error=0 warn=0" in r.stdout  # 只看合计行，别被每个文件的 error=0 warn=0 蒙住
         ran.append("基线")
@@ -929,8 +1101,10 @@ def main():
         say("素材缺失要判该文件 FAIL", *run_asset_case(work))
 
         say("单源渲染 + 提示词 + 跨层核对", *run_render_case(work))
+        say("单片段 30 秒通过、31 秒拦截", *run_duration_boundary_case(work))
 
         say("03 缺视觉论点要告警", *run_claim_case(work))
+        say("双旁白、参考图版本、逐镜粗剪交付", *run_versioned_delivery_case(work))
 
         ok, why, out = run_speaker_case(work)
         say("说话人列：旁白进 <d> / 04 与 srt 有归属", ok, why, out)

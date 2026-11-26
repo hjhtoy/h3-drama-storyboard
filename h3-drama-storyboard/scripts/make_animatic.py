@@ -27,18 +27,15 @@ import os
 import re
 import sys
 
-NARR_SPK = re.compile(r"^(旁白|画外音|内心独白)")
+import render_from_board as board
+
+NARR_SPK = board.NARR_SPK
 
 
 def _ms(sec):
-    sec = max(0.0, sec)
-    h = int(sec // 3600)
-    m = int(sec % 3600 // 60)
-    s = int(sec % 60)
-    ms = int(round((sec - int(sec)) * 1000))
-    if ms == 1000:
-        s += 1
-        ms = 0
+    seconds, ms = divmod(max(0, round(sec * 1000)), 1000)
+    minutes, s = divmod(seconds, 60)
+    h, m = divmod(minutes, 60)
     return "%02d:%02d:%02d,%03d" % (h, m, s, ms)
 
 
@@ -62,7 +59,7 @@ def load_table(project):
             if "<" in s or ">" in s or "__" in s:      # 模板占位，别当正片
                 cur, cols = None, None
                 continue
-            gid = ("S%02d" % int(m.group(1))) if m.group(1) else m.group(2).upper()
+            gid = board.norm_sid("S" + m.group(1) if m.group(1) else m.group(2))
             cur = {"id": gid, "shots": []}
             segs.append(cur)
             cols = None
@@ -100,27 +97,23 @@ def load_table(project):
             m2 = re.match(r"^([^：:<（(\s>]{1,6})\s*[：:]\s*(.+)$", dlg)
             if m2:
                 voice, dlg = m2.group(1), m2.group(2)
-        if NARR_SPK.match(voice or ""):
-            voice = "旁白"
-        if dlg:
-            prose = "<d>[%s] %s</d>" % (voice or "台词", dlg)
-        else:
-            prose = ""
+        utterances = board.shot_utterances({"spk": voice or "", "dlg": dlg})
         asset = cell("资产")
-        me = re.search(r"E\d\d", asset)
+        camera = cell("机位")
+        me = re.search(r"E\d{2,}", camera) or re.search(r"E\d{2,}", asset)
         cur["shots"].append({
             "dur": dur,
             "size": cell("景别"),
-            "cam": ("取板 %s" % me.group(0)) if me else cell("机位"),
+            "cam": ("取板 %s" % me.group(0)) if me else camera,
             "action": cell("动作"),
-            "prose": prose,
-            "voice": voice,
+            "utterances": utterances,
             "tr": cell("转出") or "硬切",
         })
     segs = [x for x in segs if x["shots"]]
     if not segs:
         sys.exit("03 里没读到可用镜（段标题还带 `<…>` `__` 占位，或时长列全空）：先把表填实")
-    return segs, {}, {}, {}, "节奏版：取自 03 分镜表（无 _build，无图/无环境声细节）"
+    _, files = board.asset_names(project)
+    return segs, {code: (name,) for code, name in files.items()}, {}, {}, "节奏版：取自 03 分镜表"
 
 
 def load(project, force_table=False):
@@ -164,15 +157,25 @@ def _dur(x):
 
 
 def plate_of(cam, reg):
-    m = re.search(r"取板 (E\d\d)", cam or "")
+    m = re.search(r"\b(E\d{2,})\b|(?:取板|同)\s*(E\d{2,})", cam or "")
     if not m:
         return "—"
-    code = m.group(1)
+    code = m.group(1) or m.group(2)
     return reg[code][0] if code in reg else code
 
 
 def dlg_of(prose):
     return re.findall(r"<d>\[[^\]]*\]\s*(.*?)</d>", prose or "", re.S)
+
+
+def shot_lines(shot):
+    if "utterances" in shot:
+        return shot["utterances"]
+    prose = shot.get("prose") or ""
+    voice = shot.get("voice") or shot.get("spk")
+    if not voice:
+        voice = "旁白" if re.search(r"画外音|内心独白|旁白|voiceover|inner monologue", prose[:200], re.I) else ""
+    return [(voice, line) for line in dlg_of(prose)]
 
 
 def render(segs, reg, trans, quiet, note="", warns=None):
@@ -195,29 +198,27 @@ def render(segs, reg, trans, quiet, note="", warns=None):
             prose = x.get("prose") or ""
             if prose.count("<d>") != prose.count("</d>"):
                 warns.append("%s-%d 的 <d> 没有闭合，这句台词不会进字幕" % (s["id"], j))
-            lines = dlg_of(prose)
-            voice = x.get("voice") or ("旁白" if re.search(
-                r"画外音|内心独白|旁白|voiceover|inner monologue",
-                (x.get("prose") or "")[:200], re.I) else "台词")
-            dcell = "<br>".join(lines) if lines else "—"
+            lines = shot_lines(x)
+            dcell = "<br>".join(words for _, words in lines) if lines else "—"
             tr = trans.get((s["id"], j))
             trc = x.get("tr") or (("%s：%s" % tr) if tr else "硬切")
             q = "**静场**" if s["id"] in quiet else "环境声"
-            md.append("| %6.1f–%6.1fs | %s-%d | %.1fs | %s | `%s` | %s | %s | %s | %s |"
+            md.append("| %.3f–%.3fs | %s-%d | %.3fs | %s | `%s` | %s | %s | %s | %s |"
                       % (t, t + d, s["id"], j, d, x.get("size", ""),
                          plate_of(x.get("cam"), reg), x.get("action", ""), dcell, q, trc))
             if lines:
-                total = sum(len(y) for y in lines) or 1
+                total = sum(len(words) for _, words in lines) or 1
                 pos = t + min(0.3, max(0.0, d - 0.4))   # 短镜不预留下白，避免起止倒挂
                 avail = max(0.0, t + d - pos)
-                for y in lines:
+                for voice, y in lines:
+                    label = "旁白" if NARR_SPK.match(voice or "") else (voice or "台词")
                     end = pos + avail * len(y) / total
                     if end - pos < 0.2:
                         end = min(pos + 0.2, t + d)
                     if end <= pos:                       # 兜底：SRT 不允许 end <= start
                         end = pos + 0.001
                     idx += 1
-                    srt.append("%d\n%s --> %s\n%s：%s\n" % (idx, _ms(pos), _ms(end), voice, y))
+                    srt.append("%d\n%s --> %s\n%s：%s\n" % (idx, _ms(pos), _ms(end), label, y))
                     pos = end
             t = round(t + d, 3)
     md += ["", "总长 **%.1f 秒**。字幕轨见 `animatic.srt`（%d 条）。" % (t, idx), "",
@@ -235,7 +236,13 @@ def main():
     ap.add_argument("--no-srt", action="store_true")
     ap.add_argument("--table", action="store_true",
                     help="跳过 _build/，强制从 03 分镜表取数（seg 模块疑似卡住时的逃生口）")
+    ap.add_argument("--preview", action="store_true", help="另出可在浏览器播放的 animatic.html")
+    audio = ap.add_mutually_exclusive_group()
+    audio.add_argument("--scratch-voices", action="store_true", help="用 macOS say 生成临时配音，须配合 --preview")
+    audio.add_argument("--preview-audio", help="挂载与时间轴对齐的临时混音文件，须配合 --preview")
     a = ap.parse_args()
+    if (a.scratch_voices or a.preview_audio) and not a.preview:
+        ap.error("--scratch-voices 与 --preview-audio 须配合 --preview")
     segs, reg, trans, quiet, note = load(a.project, force_table=a.table)
     if not segs:
         sys.exit("没读到任何 SEGMENTS（段里没有时长 >0 的镜）")
@@ -254,6 +261,25 @@ def main():
     for w in warns:
         print("    ⚠ " + w)
     print("    06_animatic.md" + ("（--no-srt：本次没写字幕轨）" if a.no_srt else " ｜ animatic.srt（%d 条）" % n))
+    if a.preview:
+        from animatic_preview import write_preview
+        clips = []
+        for segment in segs:
+            for i, shot in enumerate(segment["shots"], 1):
+                duration = _dur(shot)
+                if duration <= 0.05:
+                    continue
+                clips.append((f"{board.norm_sid(segment['id'])}-{i}", duration,
+                              plate_of(shot.get("cam"), reg), shot.get("action", ""), shot_lines(shot)))
+        try:
+            preview, review = write_preview(a.project, out, clips, a.scratch_voices, a.preview_audio,
+                                            board.detect_profile(a.project)[0] == "short")
+        except (OSError, ValueError) as exc:
+            print(f"可播放粗剪生成失败：{exc}", file=sys.stderr)
+            return 1
+        print(f"    {preview}")
+        for message in review:
+            print(f"    复看：{message}")
     return 0
 
 

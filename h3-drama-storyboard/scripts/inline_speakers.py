@@ -61,6 +61,9 @@ def main():
     a = ap.parse_args()
 
     cfg = json.load(open(a.voices, encoding="utf-8"))
+    if "profiles" in cfg and "speakers" in cfg:
+        print("项目声线由 render_from_board.py 内联，旧版后处理可跳过。")
+        return 0
     en, cn = cfg.get("en", {}), cfg.get("cn", {})
     total, unknown = 0, set()
     for sub, table, rx in (("prompts", en, EN_RX), ("prompts_cn", cn, CN_RX)):

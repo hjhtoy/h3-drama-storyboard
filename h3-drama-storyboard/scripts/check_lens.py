@@ -120,7 +120,8 @@ def main():
     ap.add_argument("--file", default="03_导演分镜表.md")
     ap.add_argument("--profile", choices=sorted(PROFILES), default=None,
                     help="片型：不传就读 02_视觉基准.md 的画幅栏；读不出按叙事片口径并提示")
-    ap.add_argument("--motion", type=float, default=None, help="运动镜头配额，默认按片型")
+    ap.add_argument("--strict-quotas", action="store_true", help="项目明确采用这些配额时，将偏离参考值判为失败")
+    ap.add_argument("--motion", type=float, default=None, help="运动镜头参考值，默认按片型")
     ap.add_argument("--wide", type=float, default=None, help="大景别配额，默认按片型")
     ap.add_argument("--short", type=float, default=None, help="短切阈值秒数，默认按片型")
     ap.add_argument("--exempt", default="", help="豁免的场号，逗号分隔，如 4")
@@ -214,10 +215,10 @@ def main():
 
     def judge(name, val, quota, ok_flag, extra=""):
         nonlocal ok
-        flag = "达标" if ok_flag else "**未达标**"
+        flag = "达到参考值" if ok_flag else "**建议复看**"
         if not ok_flag:
             ok = False
-        print("  %-14s %6s %8s   配额 %-7s %s%s" % (name, val, "", quota, flag, extra))
+        print("  %-14s %6s %8s   统计 %-7s %s%s" % (name, val, "", quota, flag, extra))
 
     print()
     judge("运动镜头", "%d 镜" % len(motion), "%.1f%%" % (len(motion) / n * 100),
@@ -229,7 +230,7 @@ def main():
               close / n >= q_close, "（≥%.0f%%）" % (q_close * 100))
     judge("≤%.1f 秒短切" % q_short, "%d 镜" % len(shorts),
           "覆盖 %d/%d %s" % (len(covered), len(judged), "场" if key == "scene" else "段"),
-          (not short_bad) and bool(shorts), "（每%s ≥%d）%s" % (
+          not short_bad, "（每%s ≥%d）%s" % (
               "场" if key == "scene" else "段", need,
               "　不足：%s" % "、".join(str(g) for g in sorted(short_bad, key=str)) if short_bad else ""))
 
@@ -238,7 +239,7 @@ def main():
         for seg, j, t in trans:
             print("  %s-%d  %s" % (seg or "?", j, t))
     else:
-        print("\n转场：全是硬切。若全片没有一处动作接/声音先入，节奏会显得平。")
+        print("\n转场：全片使用硬切。复看重要切点上信息、动作与声音的承接。")
 
     # 10. 纯视听呼吸：每集至少一次连续 ≥N 秒无台词（只有环境声与动作）
     if not a.no_breath:
@@ -288,8 +289,14 @@ def main():
                   "、".join("%s %.1fs" % (e, b) for e, b in best_by_ep.items()),
                   "　不足：%s" % "、".join(eps_bad) if eps_bad else ""))
 
-    print("\n结果:", "PASS" if ok else "FAIL")
-    return 0 if ok else 1
+    if ok:
+        print("\n结果: PASS")
+        return 0
+    if a.strict_quotas:
+        print("\n结果: FAIL（项目要求严格执行配额）")
+        return 1
+    print("\n结果: 建议复看。按剧情与表演决定是否调整镜头。")
+    return 0
 
 
 if __name__ == "__main__":

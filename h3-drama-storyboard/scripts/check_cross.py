@@ -8,24 +8,28 @@
 用法
     python3 scripts/check_cross.py <project-dir> [--profile cinematic|short]
 
-查六件
+核对项目
     1. 03 场号 ↔ 04 场头（04 由 03 渲染，应逐场对上）
     2. 03 每段镜数/时长 ↔ 04 每段〔Sxx〕标注
     3. 03 每段镜数/时长 ↔ 05 段级表与镜级表行数
     4. 05 总时长 ↔ 03 合计
     5. 03 分集表 ↔ 05 分集合计（集名与段归属）
     6. prompts/ 段覆盖与文件名秒数 ↔ 03 段时长
-    7. 开关=开时：00S 的每句台词都要在 03 的对白列里出现过（丢了就是违约）
+    7. 按场核 00S → 03 的全部定稿发声，再按镜核 03 → 双轨提示词的文字与可辨的声源
 
 缺文件只告警（流程早期本来就没有），数值打架才算错。
 """
 import argparse
+from collections import defaultdict
 import os
 import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_from_board as R  # 同一套 03 解析，避免两份口径
+from check_prompts import _norm, parse_screenplay, split_sections
+from duration_limits import SEGMENT_MAX_SECONDS
+from production_voices import load as load_voices, speech_lines
 
 TC_RE = re.compile(r"(\d{2}):(\d{2})\.(\d{3})")
 
@@ -35,10 +39,52 @@ def tc(v):
     return int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3)) / 1000 if m else None
 
 
-def norm(s):
-    s = re.sub(r"（新增）|\(新增\)|〔拆〕", "", s or "")
-    s = re.sub(r"^[^：:]{1,12}[：:]\s*", "", s)
-    return re.sub(r"[\s，。！？、；：“”‘’\"'…—·,.\-!?;:]", "", s)
+def speech_stream(lines):
+    """保留全文、顺序和逐字声源，允许同一条台词在相邻镜头续读。"""
+    text, speakers = [], []
+    for speaker, words in lines:
+        sentence = _norm(words)
+        text.append(sentence)
+        speakers.extend([speaker] * len(sentence))
+    return "".join(text), speakers
+
+
+def speech_mismatch(expected, actual):
+    words, speakers = speech_stream(expected)
+    heard, sources = speech_stream(actual)
+    if words != heard:
+        offset = next((i for i, (a, b) in enumerate(zip(words, heard)) if a != b), min(len(words), len(heard)))
+        return f"对白或旁白正文、次数或顺序不一致。此处应为「{words[offset:offset + 24] or '已结束'}」，实际「{heard[offset:offset + 24] or '已结束'}」"
+    for required, source in zip(speakers, sources):
+        if required and source and required != source:
+            return f"说话人不一致，应为「{required}」，实际「{source}」"
+    return ""
+
+
+def prompt_speech(text, names, voices=None, lang="en"):
+    """按镜取提示词发声。画外音按角色类型核，表内人物用引用资产匹配。"""
+    sections, _ = split_sections(text)
+    subjects = {}
+    for line in sections.get("subject_definitions", "").splitlines():
+        match = re.match(r"\s*<Subject\s+(\d+)>.*?\b(A\d\d)_[^\s<]*\.png", line)
+        if match and match.group(2) in names:
+            subjects[match.group(1)] = names[match.group(2)]
+
+    shots = {}
+    description = sections.get("detailed_description", "")
+    parts = re.split(r"\[Shot\s+(\d+)\]", description)
+    for number, body in zip(parts[1::2], parts[2::2]):
+        lines = []
+        for prefix, _, words in speech_lines(body):
+            if re.search(r"\b(?:voiceover|narration|inner (?:voice|monologue))\b|画外音|旁白|内心独白", prefix, re.I):
+                speaker = "旁白"
+            else:
+                refs = re.findall(r"<Subject\s+(\d+)>", prefix)
+                speaker = subjects.get(refs[-1], "") if refs else ""
+            voice = (voices.identify(prefix, lang) or "（未匹配声线）") if voices is not None else ""
+            lines.append((speaker, words, voice))
+        shots[int(number)] = lines
+    return shots
 
 
 def tables(text):
@@ -118,40 +164,56 @@ def parse_05(text):
     return seg, shots, total, eps
 
 
+ANIMATIC_ROW = re.compile(
+    r"^\|\s*(\d+(?:\.\d+)?)\s*[–—-]\s*(\d+(?:\.\d+)?)\s*s\s*\|\s*(S\d+[a-z]?)-(\d+)\s*\|",
+    re.M | re.I,
+)
+
+
+def animatic_timing_errors(text, scenes):
+    """按镜头键和顺序检查粗剪起止，兼容旧表显示的秒数精度。"""
+    expected, elapsed = [], 0.0
+    for _, segment in R.seg_map(scenes):
+        for shot in segment["shots"]:
+            end = round(elapsed + shot["dur"], 3)
+            expected.append(((segment["id"], shot["no"]), elapsed, end))
+            elapsed = end
+    rows = ANIMATIC_ROW.findall(text)
+    if not rows:
+        return ["06 没有可核对的逐镜起止时间码，请重新生成粗剪"]
+    keys = [(R.norm_sid(sid), int(number)) for _, _, sid, number in rows]
+    if keys != [key for key, _, _ in expected]:
+        return ["06 与 03 的逐镜编号、数量或顺序不一致，请重新生成粗剪"]
+
+    def differs(raw, value):
+        decimals = len(raw.partition(".")[2])
+        return abs(float(raw) - value) > 0.5 * 10 ** -decimals + 1e-8
+
+    return [
+        f"06 {sid}-{number} 的起止 {ts}–{te}s 与 03 的 {start:.3f}–{end:.3f}s 不一致"
+        for (ts, te, _, _), ((sid, number), start, end) in zip(rows, expected)
+        if differs(ts, start) or differs(te, end)
+    ]
+
+
 def parse_prompts(project):
     d = os.path.join(project, "prompts")
     out = {}
     if not os.path.isdir(d):
         return out
     for f in os.listdir(d):
-        m = re.match(r"(S\d+\w?)_([^_]*)_(\d+)s\.txt", f)
+        m = re.fullmatch(r"(S\d+[a-z]?)_.+_(\d+)s\.txt", f, re.I)
         if m:
-            out[m.group(1)] = (int(m.group(3)), f)
+            out[R.norm_sid(m.group(1))] = (int(m.group(2)), f)
     return out
 
 
 def parse_00s(project):
     p = os.path.join(project, "00S_场景稿.md")
     if not os.path.isfile(p):
-        return None, {}
-    text = R.read(p)
-    scenes, lines = set(re.findall(r"^##\s*场\s*(\d+)\s*[｜|]", text, re.M)), []
-    cur = None
-    for ln in text.split("\n"):
-        s = ln.strip()
-        m = re.match(r"^##\s*场\s*(\d+)\s*[｜|]", s)
-        if m:
-            cur = m.group(1)
-            continue
-        if not s or s.startswith(("#", ">", "功能", "预估")):
-            continue
-        if s.startswith("（旁白"):          # （旁白·N1）正文 → 旁白也是 <d>，必须核它落进 03
-            m2 = re.match(r"^（旁白[^）]*）\s*(.+)$", s)
-            if m2:
-                lines.append((cur, m2.group(1)))
-            continue
-        if re.match(r"^[^：:]{1,12}[：:]\s*", s) or s.startswith("（新增）"):
-            lines.append((cur, s))
+        return None, []
+    scenes = set(re.findall(r"^##\s*场\s*(\d+)\s*[｜|]", R.read(p), re.M))
+    lines, *_ = parse_screenplay(p)
     return scenes, lines
 
 
@@ -177,18 +239,28 @@ def main():
     total03 = sum(v["dur"] for v in seg_info.values())
 
     errs, warns, notes = [], [], []
+    try:
+        voices = load_voices(proj)
+    except (OSError, ValueError) as exc:
+        print(f"项目声线表无效：{exc}")
+        return 2
 
-    # 0b. 每段必须有「视觉论点」：一句"从 A 变成 B + 可见证据"，不是剧情概括
-    no_claim = [sg["id"] for _, sg in R.seg_map(scenes)
-                if not (sg.get("claim") or "").strip() or "<" in (sg.get("claim") or "")]
+    # 0b. 每段必须有可拍的本段任务，兼容旧表「视觉论点」。
+    no_claim = []
+    for _, segment in R.seg_map(scenes):
+        task = segment.get("task") or segment.get("claim") or ""
+        if not task.strip() or "<" in task:
+            no_claim.append(segment["id"])
     if no_claim:
-        warns.append("以下段没有「视觉论点」行（`**视觉论点**：本段要让观众看见…从 A 变成 B，证据是…`）：%s"
+        warns.append("以下段没有「视觉论点」或「本段任务」行（`**本段任务**：本段要让观众看见什么`）：%s"
                      % "、".join(no_claim[:8]))
 
     # 0. 段标题括号里的时长必须等于镜和（找不到就靠这条最省事地抓出来）
     for sc, sg in R.seg_map(scenes):
         dec = sg.get("declared")
         dsum = seg_info[sg["id"]]["dur"]
+        if dsum > SEGMENT_MAX_SECONDS:
+            errs.append(f'{sg["id"]} 实际时长 {dsum:g} 秒超过上限 {SEGMENT_MAX_SECONDS} 秒')
         if dec and abs(dec - dsum) > 0.05:
             errs.append("%s 标题写「%g 秒」，但镜子的时长加起来是 %.2f 秒（改标题或改镜长，别两边各说一套）"
                         % (sg["id"], dec, dsum))
@@ -262,6 +334,10 @@ def main():
     # 7. 00S 台词是否都落进 03
     s00, lines00 = parse_00s(proj)
     sw = R.read(os.path.join(proj, "00_改编蓝图.md")) if os.path.isfile(os.path.join(proj, "00_改编蓝图.md")) else ""
+    narration_off = bool(re.search(
+        r"^[ \t>]*(?:[-*] )?(?:\*\*)?旁白模式\s*[：:]\s*(?:\*\*)?不启用旁白(?=$|[\s*（(｜|])",
+        sw, re.M,
+    ))
     switch = "on" if re.search(r"改编开关\s*[：:]\s*开", sw) else ("off" if re.search(r"改编开关\s*[：:]\s*关", sw) else None)
     has00 = os.path.isfile(os.path.join(proj, "00S_场景稿.md"))
     if switch is None and not lines00:
@@ -270,62 +346,75 @@ def main():
         errs.append("改编开关=开，但没有 00S_场景稿.md：台词基线丢了，这一轮的对账等于没做")
     if switch == "off" and has00:
         warns.append("改编开关=关，00S_场景稿.md 却还在：僵尸稿，只能删除或标作废，别继续改台词")
-    if lines00 and switch != "off":
-        dlg03, joined = set(), {}
+    if has00 and switch != "off":
+        expected, actual = defaultdict(list), defaultdict(list)
+        for scene, speaker, words in lines00:
+            expected[scene].append((speaker, words))
+            if narration_off and R.NARR_SPK.match(speaker):
+                errs.append(f"旁白模式为「不启用旁白」，00S 场 {scene} 仍有 {speaker}")
         for sc, sg in R.seg_map(scenes):
-            buf = []
-            for sh in sg["shots"]:
-                if sh["dlg"]:
-                    d = norm(sh["dlg"])
-                    dlg03.add(d)
-                    buf.append(d)
-            joined.setdefault(sc["no"], "")
-            joined[sc["no"]] += "".join(buf)
-        lost = []
-        for sid, ln in lines00:
-            n = norm(ln)
-            if not n:
-                continue
-            # 整句落在某一镜里，或拆成几镜后按顺序拼起来仍连着，都算落位
-            if n in dlg03 or any(n in d for d in dlg03) or (sid in joined and n in joined[sid]):
-                continue
-            lost.append((sid, ln[:40]))
-        if lost:
-            errs.append("00S 有 %d 句台词没落进 03 的对白列（台词定稿在 00S，03 只切镜）：%s" % (
-                len(lost), "；".join("场%s「%s」" % (a, b) for a, b in lost[:4])))
+            for shot in sg["shots"]:
+                actual[sc["no"]].extend(R.shot_utterances(shot))
+        for scene in dict.fromkeys([*expected, *actual]):
+            problem = speech_mismatch(expected[scene], actual[scene])
+            if problem:
+                errs.append(f"场 {scene} 的 00S → 03 台词对账：{problem}")
         if s00 and s00 != set(sc["no"] for sc in scenes):
             errs.append("场号不一致：00S=%s ／ 03=%s" % (sorted(s00, key=int),
                                                     sorted(set(sc["no"] for sc in scenes), key=int)))
     elif lines00 and switch is None:
         notes.append("00S 存在但 00_改编蓝图.md 没记改编开关，跳过台词下传核对")
 
-    # 7b. 粗剪镜像（约束 #29）：有 06 就核镜数与总长，没有就提醒
+    # 7b. 粗剪镜像：核逐镜 ID、顺序、起止和总长。
     p06 = os.path.join(proj, "06_animatic.md")
     if not os.path.isfile(p06):
         warns.append("还没做粗剪（06_animatic.md 不存在）：生成视频前必须先按节奏版看一遍")
     else:
         t06 = R.read(p06)
-        n06 = len(re.findall(r"^\|\s*[\d.]+–\s*[\d.]+s\s*\|\s*S\d+[a-z]?-\d+\s*\|", t06, re.M))
+        errs.extend(animatic_timing_errors(t06, scenes))
         m06 = re.search(r"总长\s*\*\*(\d+(?:\.\d+)?)\s*秒", t06)
-        n03 = sum(v["shots"] for v in seg_info.values())
-        if n06 and n06 != n03:
-            errs.append("06 镜数 %d ≠ 03 的 %d（粗剪该重做了）" % (n06, n03))
         if m06 and abs(float(m06.group(1)) - total03) > 0.1:
             errs.append("06 总长 %.1fs ≠ 03 的 %.2fs（粗剪该重做了）" % (float(m06.group(1)), total03))
 
     # 8. 说话人：不许写进对白列（会随 <d> 被念出来），且台词行要有归属
-    spk_known = {re.match(r"^([^：:]{1,12})[：:]", ln).group(1).strip()
-                 for _, ln in (lines00 or []) if re.match(r"^([^：:]{1,12})[：:]", ln)}
-    inv = os.path.join(proj, "01_资产清单.md")
-    if os.path.isfile(inv):
-        spk_known |= {m.group(2).strip() for m in
-                      re.finditer(r"^###\s*([AEP]\d\d)\s*([^\n（(]*)", R.read(inv), re.M)
-                      if m.group(2).strip()}
+    names, _ = R.asset_names(proj)
+    spk_known = {speaker for _, speaker, _ in lines00} | {name for code, name in names.items() if code.startswith("A")}
     no_spk = []
     for sc, sg in R.seg_map(scenes):
+        sid = sg["id"]
+        for folder in ("prompts", "prompts_cn"):
+            if sid not in prom:
+                continue
+            prompt = os.path.join(proj, folder, prom[sid][1])
+            if not os.path.isfile(prompt):
+                continue
+            spoken = prompt_speech(R.read(prompt), names, voices, "cn" if folder == "prompts_cn" else "en")
+            for sh in sg["shots"]:
+                utterances = R.shot_utterances(sh)
+                lines = spoken.get(sh["no"], [])
+                expected = [("旁白" if R.NARR_SPK.match(speaker) else speaker, words)
+                            for speaker, words in utterances]
+                location = f"{folder} {sid}-{sh['no']}"
+                if narration_off and any(speaker == "旁白" for speaker, _, _ in lines):
+                    errs.append(f"旁白模式为「不启用旁白」，{location} 仍有旁白")
+                problem = speech_mismatch(expected, [(speaker, words) for speaker, words, _ in lines])
+                if problem:
+                    errs.append(f"{location} 与 03 台词对账：{problem}")
+                if voices is not None:
+                    expected_ids = [(voices.speakers.get(speaker, "（未登记声线）"), words)
+                                    for speaker, words in utterances]
+                    mismatch = speech_mismatch(expected_ids, [(voice, words) for _, words, voice in lines])
+                    if mismatch and not problem:
+                        errs.append(f"{location} 与 03 声线对账：{mismatch}")
+            extra = [str(i) for i, lines in spoken.items() if i > len(sg["shots"]) and lines]
+            if extra:
+                errs.append(f"{folder} {sid} 有 03 未登记的发声镜头：{', '.join(extra)}")
+
         for sh in sg["shots"]:
             if not sh["dlg"]:
                 continue
+            if narration_off and any(R.NARR_SPK.match(speaker) for speaker, _ in R.shot_utterances(sh)):
+                errs.append(f"旁白模式为「不启用旁白」，03 {sid}-{sh['no']} 仍有旁白")
             m = re.match(r"^([^：:]{1,8})\s*[：:]\s*\S", sh["dlg"])
             # 只在「前缀确实是已知人名」时判定，避免把「他说：我不去」这类台词误伤
             if m and m.group(1).strip() in spk_known:

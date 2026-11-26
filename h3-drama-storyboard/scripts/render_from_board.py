@@ -31,6 +31,9 @@ import os
 import re
 import sys
 
+from duration_limits import SEGMENT_MAX_SECONDS
+from production_voices import NARRATION as NARR_SPK, description, load as load_voices
+
 TC = lambda t: "%02d:%02d.%03d" % (int(t) // 60, int(t) % 60, int(round((t - int(t)) * 1000)))
 
 SCENE_RE = re.compile(r"^##\s*场\s*(\d+)\s*[｜|]\s*([^｜|\n]+?)\s*[｜|]\s*(.+?)\s*$")
@@ -116,13 +119,19 @@ def parse_03(text):
             cols = None
             continue
 
-        if s.startswith("**起幅**") or s.startswith("**说明") or s.startswith("**视觉论点"):
+        if s.startswith(("**起幅**", "**说明", "**本段任务**", "**视觉论点", "**戏剧节拍**", "**段间衔接**")):
             if cur_seg is not None:
                 body = re.sub(r"^\*\*[^*]+\*\*\s*[：:]?\s*", "", s).strip()
                 if s.startswith("**起幅**"):
                     cur_seg["start_note"] = body
+                elif s.startswith("**本段任务**"):
+                    cur_seg["task"] = body
                 elif s.startswith("**视觉论点"):
                     cur_seg["claim"] = body
+                elif s.startswith("**戏剧节拍**"):
+                    cur_seg["beat"] = body
+                elif s.startswith("**段间衔接**"):
+                    cur_seg["handoff"] = body
                 else:
                     cur_seg["note"] = body
             continue
@@ -210,6 +219,9 @@ def asset_names(project):
     p1 = os.path.join(project, "01_资产清单.md")
     if os.path.isfile(p1):
         t1 = read(p1)
+        for code, label in re.findall(r"^\|\s*([AEP]\d\d)\s*\|\s*([^|\n]+)", t1, re.M):
+            if label.strip() and ".png" not in label:
+                names.setdefault(code, label.strip())
         for m in re.finditer(r"^###\s*([AEP]\d\d)\s*([^\n（(]*)", t1, re.M):
             names[m.group(1)] = m.group(2).strip() or m.group(1)
         # 01 清单自带「落盘文件」，没有 01C 时也要能对账到真实 PNG 名
@@ -232,7 +244,14 @@ def asset_names(project):
 
 
 # ---------------------------------------------------------------- 04
-NARR_SPK = re.compile(r"^(旁白|画外音|内心独白)")
+def shot_utterances(shot):
+    """展开同镜多句。旧表可用一个声源，其余格式使用与对白逐条对应的说话人。"""
+    words = re.split(r"<br\s*/?>", shot["dlg"])
+    speakers = [speaker.strip() for speaker in re.split(r"[／/]", shot["spk"])]
+    if len(speakers) == 1:
+        speakers *= len(words)
+    return [(speakers[i] if i < len(speakers) else "", text.strip())
+            for i, text in enumerate(words) if text.strip()]
 
 
 def dlg_line(sh):
@@ -271,39 +290,39 @@ def render_04(title, scenes, names):
                 head = "｜".join(x for x in (sh["size"], sh["cam"]) if x)
                 tail = (" ｜收：" + sh["end"]) if sh.get("end") else ""
                 L.append("%d. %s：%s%s" % (sh["no"], head or "镜", sh["action"] or "（动作待补 03）", tail))
-                if sh["dlg"]:
-                    L.append("   " + dlg_line(sh))
+                for speaker, words in shot_utterances(sh):
+                    L.append("   " + dlg_line({"spk": speaker, "dlg": words}))
             L.append("")
     return "\n".join(L).rstrip() + "\n"
 
 
 # ---------------------------------------------------------------- 05
 def render_05(title, scenes, episodes, profile):
-    cap = 15.0  # H3 官方硬上限：4–15 秒，叙事片与短剧同用
+    cap = SEGMENT_MAX_SECONDS
     segs = []
     t = 0.0
     for sc, sg in seg_map(scenes):
         d = sum(x["dur"] for x in sg["shots"])
-        words = sum(cjk(re.sub(r"^[^：:]{1,6}[：:]\s*", "", x["dlg"])) for x in sg["shots"])
+        words = sum(cjk(text) for shot in sg["shots"] for _, text in shot_utterances(shot))
         segs.append(dict(scene=sc, sg=sg, start=t, dur=d, words=words, ep=ep_of(episodes, sg["id"])))
         t += d
 
     L = ["# 05 时间轴骨架 · %s" % title, "",
          "> 由 `03_导演分镜表.md` 渲染，**不要手改**；数值与 `prompts/Sxx_…_NNs.txt` 的收束句同源。",
-         "> 片型上限：%.0f 秒/段（%s）。" % (cap, "竖屏短剧短" if profile == "short" else "叙事片"), "",
+         "> 片段上限：%.0f 秒/段（%s）。" % (cap, "竖屏短剧" if profile == "short" else "叙事片"), "",
          "## 一、段级（全片 %d 段 / 总长 %.2f 秒 / %d 分 %02d 秒）" % (
              len(segs), t, int(t // 60), int(t % 60)), "",
-         "| 集 | 段号 | 标题 | 全片起止 | 集内起止 | 时长 | 镜数 | 台词字数 | 台词估算 | 无台词留白 |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "| 集 | 段号 | 标题 | 全片起止 | 集内起止 | 时长 | 镜数 | 台词字数 | 台词估算 | 无台词留白 | 戏剧节拍 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     ep_start = {}
     for x in segs:
         ep = x["ep"]
         s0 = ep_start.setdefault(ep, x["start"])
         est = x["words"] / 4.3 + (1.2 if x["words"] else 0)
-        L.append("| %s | %s | %s | %s–%s | %.1f–%.1f | %.1f 秒 | %d | %d | %.1f 秒 | %.1f 秒 |" % (
+        L.append("| %s | %s | %s | %s–%s | %.1f–%.1f | %.1f 秒 | %d | %d | %.1f 秒 | %.1f 秒 | %s |" % (
             ep, x["sg"]["id"], x["sg"]["title"], TC(x["start"]), TC(x["start"] + x["dur"]),
             x["start"] - s0, x["start"] + x["dur"] - s0, x["dur"], len(x["sg"]["shots"]),
-            x["words"], est, max(0.0, x["dur"] - est)))
+            x["words"], est, max(0.0, x["dur"] - est), x["sg"].get("beat") or "—"))
 
     L += ["", "## 二、镜级", "",
           "| 段-镜 | 起止 | 时长 | 景别 | 台词字数 | 动作 |", "|---|---|---|---|---|---|"]
@@ -313,7 +332,7 @@ def render_05(title, scenes, episodes, profile):
             L.append("| %s-%d | %s–%s | %.1f 秒 | %s | %d | %s |" % (
                 x["sg"]["id"], sh["no"], TC(tt), TC(tt + sh["dur"]), sh["dur"],
                 sh["size"] or "（空）",
-                cjk(re.sub(r"^[^：:]{1,6}[：:]\s*", "", sh["dlg"])), (sh["action"] or "")[:40]))
+                sum(cjk(text) for _, text in shot_utterances(sh)), (sh["action"] or "")[:40]))
             tt += sh["dur"]
 
     over = [x for x in segs if x["dur"] > cap]
@@ -324,14 +343,16 @@ def render_05(title, scenes, episodes, profile):
         L.append("| %s | %.1f 秒 | %+.1f 秒 | %s |" % (
             x["sg"]["id"], x["dur"], room, "**超限**" if room < 0 else "OK"))
 
-    L += ["", "## 四、段间交接", "", "| 上段 | 结束状态 | 下段起幅 | 判定 |", "|---|---|---|---|"]
+    L += ["", "## 四、段间交接", "",
+          "| 上段 → 下段 | 结束状态 | 下段起幅 | 承接方式与线索 | 判定 |", "|---|---|---|---|---|"]
     for i, x in enumerate(segs[:-1]):
         last = x["sg"]["shots"][-1]
         nxt = segs[i + 1]
         first = nxt["sg"]["shots"][0]
         start_note = nxt["sg"].get("start_note") or first["pos"] or "（未填）"
-        L.append("| %s → %s | %s | %s | 人工核（因果与时空、动作结果、人物、道具和场景） |" % (
-            x["sg"]["id"], nxt["sg"]["id"], last["end"] or "（未填）", start_note))
+        L.append("| %s → %s | %s | %s | %s | 人工核（因果与时空、动作结果、人物、道具、场景与声线） |" % (
+            x["sg"]["id"], nxt["sg"]["id"], last["end"] or "（未填）", start_note,
+            nxt["sg"].get("handoff") or "（待注明）"))
 
     L += ["", "## 五、分集合计", "",
           "| 集 | 段数 | 时长 | 集尾时间码 |", "|---|---|---|---|"]
@@ -400,7 +421,7 @@ def parse_en(text):
     return meta, shots
 
 
-def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
+def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False, voices=None):
     codes = []
     for sh in sg["shots"]:  # 先按 03 的资产列定出场顺序（真数据）
         for c in re.findall(r"[AEP]\d\d", sh["assets"]):
@@ -465,25 +486,19 @@ def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
     env_text = re.sub(r"^第?本段环境\s*[：:]\s*", "", meta.get("env") or "（待补本段环境）")
     L += ["", "detailed_description:", meta.get("style") or "Photoreal, natural light, restrained colour.",
           ("本段环境：%s" if cn else "Environment for this segment: %s") % env_text]
+    segment_task = sg.get("task") or sg.get("claim")
     if cn:
-        claim = (sg.get("claim") or meta.get("claim") or "").strip().rstrip("。 .")
+        claim = (segment_task or meta.get("claim") or "").strip().rstrip("。 .")
         if claim and not re.match(r"本段要让观众看见", claim):
             claim = "本段要让观众看见：%s" % claim
     else:
-        claim = (meta.get("claim_en") or meta.get("claim") or sg.get("claim") or "").strip().rstrip("。 .")
+        claim = (meta.get("task_en") or meta.get("claim_en") or meta.get("claim") or segment_task or "").strip().rstrip("。 .")
         if claim and not re.match(r"What this segment must show", claim, re.I):
             claim = "What this segment must show: %s" % claim
     if claim:
         L.append(claim)
-    spk_map, spk_n = {}, 0
-    for sh in sg["shots"]:
-        if not sh["dlg"]:
-            continue
-        raw = (sh.get("spk") or "").strip()
-        key = "NARR" if NARR_SPK.match(raw) else (re.search(r"S(\d+)", raw).group(1) if re.search(r"S(\d+)", raw) else "1")
-        if key not in spk_map:
-            spk_n += 1
-            spk_map[key] = str(spk_n)
+    spk_map = {}
+    character_subjects = {names[code]: idx[code] for code in codes if code.startswith("A") and code in names}
     for sh in sg["shots"]:
         body = shots.get(sh["no"], "")
         for c in codes:
@@ -493,23 +508,24 @@ def build_prompt(project, sc, sg, meta, shots, names, pngs, ep, cn=False):
         else:
             offset = sum(x["dur"] for x in sg["shots"][:sh["no"] - 1])
             L.append("[Shot %d] At %s, %s" % (sh["no"], TC(offset), body or "（待补本镜正文）"))
-        if sh["dlg"]:
-            spk = (sh.get("spk") or "").strip()
-            key = "NARR" if NARR_SPK.match(spk) else (re.search(r"S(\d+)", spk).group(1) if re.search(r"S(\d+)", spk) else "1")
-            sx = spk_map.get(key, "1")
+        for spk, words in shot_utterances(sh):
+            voice_id = voices.speakers[spk] if voices is not None else None
+            profile = voices.profiles[voice_id] if voice_id else None
+            key = voice_id or spk
+            sx = spk_map.setdefault(key, len(spk_map) + 1)
+            subject_id = character_subjects.get(spk)
+            subject = f"<Subject {subject_id}>" if subject_id else f"S{sx}"
+            narrated = NARR_SPK.match(spk)
+            language = profile.get("language", "Chinese") if profile else "Chinese"
             if cn:
-                if NARR_SPK.match(spk):
-                    tag = ("画外音（若瑟夫的少年声线，十二三岁，清亮偏细，4.4 字/秒）"
-                           "开口说（S%s）" % sx)
-                else:
-                    tag = "S%s 开口说（S%s）" % (sx, sx)
+                actor = "画外音" if narrated else subject
+                specs = f"，{description(profile, 'cn')}" if profile else ""
+                tag = f"{actor}开口说{specs}（S{sx}）"
             else:
-                if NARR_SPK.match(spk):
-                    tag = ("An off-screen voiceover says, in the boy narrator's voice, "
-                           "twelve to thirteen, clear and light, 4.4 characters per second, (S%s)" % sx)
-                else:
-                    tag = "S%s says, (S%s)" % (sx, sx)
-            L[-1] = L[-1] + " " + tag + " <d>[Chinese] %s</d>" % sh["dlg"]
+                actor = "An off-screen voiceover" if narrated else subject
+                specs = f", {description(profile, 'en')}" if profile else ""
+                tag = f"{actor} says{specs}, (S{sx})"
+            L.append(f"{tag} <d>[{language}] {words}</d>")
     close = "镜头保持到本片 %.2f 秒处结束。" % total
     L += [close, "", "overall_soundscape:", (meta.get("sound") or "Room tone only."),
           "", "non_diegetic_music:", "N/A",
@@ -523,6 +539,13 @@ def title_slug(title):
 
 
 def render_prompts(project, scenes, names, pngs, episodes, dry=False):
+    voices = load_voices(project)
+    if voices is not None:
+        used = {speaker for _, segment in seg_map(scenes) for shot in segment["shots"]
+                for speaker, _ in shot_utterances(shot)}
+        missing = used - voices.speakers.keys()
+        if missing:
+            raise ValueError("以下说话人未登记声线：" + "、".join(name or "（空说话人）" for name in sorted(missing)))
     out = []
     for sc, sg in seg_map(scenes):
         src = load_en(project, sg["id"])
@@ -532,13 +555,13 @@ def render_prompts(project, scenes, names, pngs, episodes, dry=False):
         meta, shots = parse_en(read(src))
         total = sum(x["dur"] for x in sg["shots"])
         fname = "%s_%s_%ds.txt" % (sg["id"], title_slug(sg["title"]), int(round(total)))
-        body = build_prompt(project, sc, sg, meta, shots, names, pngs, ep_of(episodes, sg["id"]))
+        body = build_prompt(project, sc, sg, meta, shots, names, pngs, ep_of(episodes, sg["id"]), voices=voices)
         body_cn = None
         cn_src = load_cn(project, sg["id"])
         if cn_src:
             meta_cn, shots_cn = parse_en(read(cn_src))
             body_cn = build_prompt(project, sc, sg, meta_cn, shots_cn, names, pngs,
-                                   ep_of(episodes, sg["id"]), cn=True)
+                                   ep_of(episodes, sg["id"]), cn=True, voices=voices)
         out.append((sg["id"], fname, body, body_cn))
     return out
 
@@ -572,8 +595,8 @@ def detect_profile(project):
 def ask_profile(reason):
     print("片型未拍板，无法渲染：%s。" % reason)
     print("  这一步必须先问用户，二选一（中途不改）：")
-    print("    A. 16:9 横屏 —— 叙事片 cinematic：单段 ≤15 秒，机位禁令严（禁怼脸、视线偏 ≥20°）")
-    print("    B. 9:16 竖屏 —— 短剧 short：单段 8–15 秒，允许正面近景（近景组 ≥40%），视线偏 ≥10°")
+    print(f"    A. 16:9 横屏 —— 叙事片 cinematic：单段 ≤{SEGMENT_MAX_SECONDS} 秒，机位禁令严（禁怼脸、视线偏 ≥20°）")
+    print(f"    B. 9:16 竖屏 —— 短剧 short：单段 ≤{SEGMENT_MAX_SECONDS} 秒，允许正面近景（近景组 ≥40%），视线偏 ≥10°")
     print("  用户拍板后，把 02_视觉基准.md 的「画幅」栏改成只留一个，例如：")
     print("    | 画幅 | 16:9 横屏（叙事片 cinematic）；人物板 1536×1024 |")
     print("  或临时用 --profile cinematic|short 直接指定（会被当作已拍板）。")
@@ -621,10 +644,24 @@ def main():
     print("渲染源：03_导演分镜表.md（%d 场 / %d 段 / %d 镜 / %.2f 秒）" % (
         len(scenes), len(segs), sum(len(x["sg"]["shots"]) for x in segs), total))
     print("片型：%s（%s）" % (a.profile, prof_note))
+    if a.prompts:
+        over = [f'{row["sg"]["id"]}（{row["dur"]:g} 秒）'
+                for row in segs if row["dur"] > SEGMENT_MAX_SECONDS]
+        if over:
+            print(f"提示词渲染失败：{'、'.join(over)}超过 {SEGMENT_MAX_SECONDS} 秒上限。请在自然断点拆段。",
+                  file=sys.stderr)
+            return 1
     if a.dry_run:
         print("\n--- 04 预览 ---\n" + "\n".join(doc04.split("\n")[:12]))
         print("\n--- 05 预览 ---\n" + "\n".join(doc05.split("\n")[:12]))
         return 0
+
+    if a.prompts:
+        try:
+            res = render_prompts(a.project, scenes, names, pngs, episodes)
+        except (OSError, ValueError) as exc:
+            print(f"无法渲染提示词：{exc}", file=sys.stderr)
+            return 1
 
     open(os.path.join(a.project, "04_分场剧本.md"), "w", encoding="utf-8").write(doc04)
     open(os.path.join(a.project, "05_时间轴骨架.md"), "w", encoding="utf-8").write(doc05)
@@ -633,7 +670,6 @@ def main():
         total, "" if a.profile == "cinematic" else "／短剧口径"))
 
     if a.prompts:
-        res = render_prompts(a.project, scenes, names, pngs, episodes)
         pd = os.path.join(a.project, "prompts")
         os.makedirs(pd, exist_ok=True)
         ok, miss = 0, 0

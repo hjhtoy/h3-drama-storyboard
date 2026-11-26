@@ -9,11 +9,11 @@
     台	12	伙计们，别放走它！如今咬人可不行！    # 也可手动指定字数
 
 用法:
-    python3 plan_segments.py beats.tsv [--profile cinematic|short] [--max 15] [--rate 4.3]
+    python3 plan_segments.py beats.tsv [--profile cinematic|short] [--max 30] [--rate 4.3]
         [--out 03_骨架.md] [--margin 1.2] [--narration-cap 0.35（可选阈值，不传不告警）]
 
-  两档默认上限都是 15 秒（H3 官方硬上限：4–15 秒、仅整数）；片型只影响排段密度与机位口径。
-  --max 一旦显式传入，就压过默认值；大于 15 会被钳到 15 并提示。
+  两种片型的工作流上限都是 30 秒。片型影响排段密度与机位口径。
+  --max 可设更短的上限。大于 30 会按 30 执行并提示。
   两列也能跑：`台\t你竟敢咬人`（省略第二列，字数自动统计）。
 
 输出: 段号、段内起止秒、段时长、镜头数、内容摘要、全片总长与条数、旁白字数占比。
@@ -24,6 +24,8 @@ import argparse
 import re
 import sys
 
+from duration_limits import SEGMENT_MAX_SECONDS
+
 
 def cjk_len(s):
     return len(re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", s))
@@ -33,9 +35,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("tsv")
     ap.add_argument("--profile", choices=["cinematic", "short"], default=None,
-                    help="片型：不传时按叙事片 15 秒上限并在输出里提示，请与 02 的拍板一致")
+                    help="片型：不传时按叙事片口径并在输出里提示，请与 02 的拍板一致")
     ap.add_argument("--max", type=float, default=None,
-                    help="单条时长上限（秒）；不传取 15；大于 15 会钳到 15（H3 硬上限）")
+                    help=f"单条时长上限（秒），默认且最多 {SEGMENT_MAX_SECONDS}")
     ap.add_argument("--rate", type=float, default=4.3, help="中文语速（字/秒）")
     ap.add_argument("--margin", type=float, default=1.2, help="台词余量（秒）")
     ap.add_argument("--out", default=None, help="把骨架写入文件")
@@ -46,13 +48,15 @@ def main():
     if a.profile is None:
         a.profile = "cinematic"
     if a.max is None:
-        a.max = 15.0
-    if a.max > 15.0:
-        print("（提示）H3 单条上限 15 秒，--max %.1f 已按 15 秒执行。" % a.max)
-        a.max = 15.0
+        a.max = SEGMENT_MAX_SECONDS
+    if not a.max > 0:
+        ap.error("--max 须为正数")
+    if a.max > SEGMENT_MAX_SECONDS:
+        print(f"（提示）工作流单条上限 {SEGMENT_MAX_SECONDS} 秒，--max {a.max:g} 已按 {SEGMENT_MAX_SECONDS} 秒执行。")
+        a.max = SEGMENT_MAX_SECONDS
     if guessed:
-        print("（提示）片型未指定：按叙事片 cinematic 取 15 秒上限。"
-              "若这部是竖屏短剧，请加 --profile short（8–15 秒），与 02 的拍板保持一致。")
+        print(f"（提示）片型未指定，按叙事片 cinematic 取 {SEGMENT_MAX_SECONDS} 秒上限。"
+              "竖屏短剧可传 --profile short，与 02 的选择一致。")
 
     def num(val, default):
         """允许 "-"（自动）、整数、小数。返回 (是否自动, 值)。"""
@@ -141,7 +145,7 @@ def main():
             f.write(out)
         print(f"已写入 {a.out}")
     print(out)
-    return 0
+    return 1 if over else 0
 
 
 if __name__ == "__main__":
